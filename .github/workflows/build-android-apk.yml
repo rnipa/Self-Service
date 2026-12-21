@@ -47,11 +47,40 @@ jobs:
           echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
           echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
 
+      - name: Setup Bun (exact lockfile parity with AI Studio)
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Verify required project files
+        run: |
+          for f in package.json bun.lock vite.config.ts index.html src/lib/firebase.ts src/lib/cache.ts firebase-applet-config.json; do
+            if [ -f "$f" ]; then
+              echo "OK: $f"
+            else
+              echo "::error::Missing required file: $f"
+              MISSING=1
+            fi
+          done
+          ls -la src/assets/images 2>&1 || echo "::warning::src/assets/images directory not found"
+          if [ "${MISSING:-0}" = "1" ]; then
+            echo "One or more required files are missing from the GitHub repository (especially firebase-applet-config.json)." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
       - name: Install web dependencies
-        run: npm install --legacy-peer-deps
+        run: bun install --frozen-lockfile || bun install
 
       - name: Build production web bundle
-        run: npm run build
+        run: |
+          set -o pipefail
+          if ! bun run build 2>&1 | tee /tmp/vite-build.log; then
+            echo "### Vite Build Error Details" >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            head -n 80 /tmp/vite-build.log >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
 
       - name: Verify dist output
         run: |

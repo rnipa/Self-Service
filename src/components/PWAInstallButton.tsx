@@ -1,12 +1,12 @@
 import React, { useState } from 'react';
-import { Download, Share, X } from 'lucide-react';
+import { Download, MonitorSmartphone, MoreVertical, Share, X } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 
 export const PWAInstallButton: React.FC<{ variant?: 'light' | 'dark' }> = ({
   variant = 'light',
 }) => {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
-  const [showIOSGuide, setShowIOSGuide] = useState(false);
+  const [showGuide, setShowGuide] = useState(false);
 
   if (isInstalled) return null;
 
@@ -15,63 +15,86 @@ export const PWAInstallButton: React.FC<{ variant?: 'light' | 'dark' }> = ({
       ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-200'
       : 'bg-white/15 hover:bg-white/25 text-white border border-white/25';
 
-  if (isInstallable) {
-    return (
+  const handleClick = async () => {
+    if (isInstallable) {
+      await install();
+      return;
+    }
+    setShowGuide(true);
+  };
+
+  return (
+    <>
       <button
         type="button"
-        onClick={() => void install()}
+        onClick={() => void handleClick()}
         className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 min-h-[40px] ${btnClass}`}
       >
-        <Download className="w-4 h-4" />
+        <Download className="w-4 h-4 shrink-0" />
         অ্যাপ ইনস্টল
       </button>
-    );
-  }
 
-  if (isIOS) {
-    return (
-      <>
-        <button
-          type="button"
-          onClick={() => setShowIOSGuide(true)}
-          className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 min-h-[40px] ${btnClass}`}
-        >
-          <Share className="w-3.5 h-3.5" />
-          ইনস্টল গাইড
-        </button>
-
-        {showIOSGuide && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
-            <div className="w-full max-w-sm rounded-3xl bg-white p-6 shadow-xl text-[#0f1f18]">
-              <div className="flex items-center justify-between mb-3">
-                <h3 className="text-lg font-bold">হোম স্ক্রিনে যুক্ত করুন</h3>
-                <button
-                  type="button"
-                  onClick={() => setShowIOSGuide(false)}
-                  className="p-2 rounded-xl hover:bg-slate-100 text-slate-500"
-                  aria-label="বন্ধ করুন"
-                >
-                  <X className="w-5 h-5" />
-                </button>
+      {showGuide && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-sm rounded-3xl bg-white p-6 shadow-2xl text-[#0f1f18] space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <MonitorSmartphone className="w-5 h-5 text-emerald-700" />
+                <h3 className="text-lg font-bold">
+                  {isIOS ? 'iPhone / iPad-এ ইনস্টল করুন' : 'Chrome অ্যাপ ইনস্টল করুন'}
+                </h3>
               </div>
-              <ol className="text-sm text-slate-600 space-y-2 list-decimal list-inside leading-relaxed">
-                <li>সাফারি ব্রাউজারের নিচের <strong>Share</strong> আইকনে ট্যাপ করুন।</li>
-                <li>নিচে স্ক্রল করে <strong>Add to Home Screen</strong> নির্বাচন করুন।</li>
-                <li>উপরের ডানদিকে <strong>Add</strong> চাপুন।</li>
-              </ol>
               <button
                 type="button"
-                onClick={() => setShowIOSGuide(false)}
-                className="mt-5 w-full rounded-xl bg-emerald-700 hover:bg-emerald-800 py-3 text-sm font-semibold text-white transition-colors"
+                onClick={() => setShowGuide(false)}
+                className="p-2 rounded-xl hover:bg-slate-100 text-slate-500"
+                aria-label="বন্ধ করুন"
               >
-                বুঝেছি
+                <X className="w-5 h-5" />
               </button>
             </div>
-          </div>
-        )}
-      </>
-    );
-  }
 
-  return null;
+            {isIOS ? (
+              <ol className="text-sm text-slate-700 space-y-2.5 list-decimal list-inside leading-relaxed">
+                <li>
+                  সাফারি ব্রাউজারের নিচের <Share className="inline w-4 h-4 text-emerald-700 mx-0.5" /> <strong>Share</strong> বাটনে ট্যাপ করুন।
+                </li>
+                <li>
+                  নিচে স্ক্রল করে <strong>Add to Home Screen</strong> নির্বাচন করুন।
+                </li>
+                <li>
+                  উপরের ডানদিকে <strong>Add</strong> চাপুন।
+                </li>
+              </ol>
+            ) : (
+              <div className="space-y-3 text-sm text-slate-700 leading-relaxed">
+                <ol className="space-y-2.5 list-decimal list-inside">
+                  <li>
+                    অ্যাপটির লাইভ HTTPS লিংক সরাসরি <strong>Google Chrome</strong>-এ খুলুন (প্রিভিউ ফ্রেমের বাইরে)।
+                  </li>
+                  <li>
+                    উপরের ডানদিকে <MoreVertical className="inline w-4 h-4 text-emerald-700" /> মেনুতে ট্যাপ করুন (অথবা কম্পিউটারে অ্যাড্রেস বারের ইনস্টল আইকন)।
+                  </li>
+                  <li>
+                    <strong>Install app</strong> অথবা <strong>Add to Home screen</strong> নির্বাচন করে নিশ্চিত করুন।
+                  </li>
+                </ol>
+                <p className="text-xs text-emerald-900 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2">
+                  ইনস্টল হলে অ্যাপটি পূর্ণ স্ক্রিনে (Standalone) চালু হবে এবং দ্রুত লোড হবে।
+                </p>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setShowGuide(false)}
+              className="w-full rounded-xl bg-emerald-700 hover:bg-emerald-800 py-3 text-sm font-bold text-white transition-colors"
+            >
+              বুঝেছি
+            </button>
+          </div>
+        </div>
+      )}
+    </>
+  );
 };

@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { OfflineBanner } from '../components/OfflineBanner';
+import { PWAInstallButton } from '../components/PWAInstallButton';
 import { Toast, type ToastMessage } from '../components/Toast';
 import { playNotificationChime, toBnDigits } from '../lib/bn';
 import {
@@ -455,18 +456,21 @@ export const AdminApp: React.FC<AdminAppProps> = ({ pathname, navigate }) => {
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => navigate('/admin/requests')}
-            className={`h-10 px-3.5 rounded-xl text-xs font-bold flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors ${
-              pendingCount > 0
-                ? 'bg-amber-100 text-amber-950 border border-amber-300'
-                : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-            }`}
-          >
-            <BellRing className="w-4 h-4" />
-            অপেক্ষমাণ: <span className="tabular-nums">{toBnDigits(pendingCount)}</span>
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <PWAInstallButton variant="light" />
+            <button
+              type="button"
+              onClick={() => navigate('/admin/requests')}
+              className={`h-10 px-3.5 rounded-xl text-xs font-bold flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors ${
+                pendingCount > 0
+                  ? 'bg-amber-100 text-amber-950 border border-amber-300'
+                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+              }`}
+            >
+              <BellRing className="w-4 h-4" />
+              অপেক্ষমাণ: <span className="tabular-nums">{toBnDigits(pendingCount)}</span>
+            </button>
+          </div>
         </header>
 
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">

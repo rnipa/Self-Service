@@ -12,17 +12,19 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
+        useCredentials: true,
+        includeAssets: [],
         manifest: {
-          id: '/customer',
+          id: '/',
           name: 'রুবাইয়া সেলফ-সার্ভিস',
           short_name: 'রুবাইয়া সেবা',
           description: 'রুবাইয়া ফার্মেসির ডিজিটাল সেলফ-সার্ভিস কিয়স্ক — বিকাশ, নগদ, রকেট, মোবাইল রিচার্জ ও ক্যাশ আউট।',
           theme_color: '#065f46',
           background_color: '#022c22',
-          display: 'standalone',
-          orientation: 'portrait-primary',
-          start_url: '/customer',
+          display: 'fullscreen',
+          display_override: ['fullscreen', 'standalone'],
+          orientation: 'any',
+          start_url: '/',
           scope: '/',
           lang: 'bn',
           icons: [
@@ -45,12 +47,44 @@ export default defineConfig(() => {
               purpose: 'maskable',
             },
           ],
+          shortcuts: [
+            {
+              name: 'কাস্টমার ডিসপ্লে',
+              short_name: 'কাস্টমার',
+              description: 'সেলফ-সার্ভিস কাস্টমার কিয়স্ক মোড চালু করুন',
+              url: '/#/customer',
+              icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
+            },
+            {
+              name: 'অ্যাডমিন প্যানেল',
+              short_name: 'অ্যাডমিন',
+              description: 'দোকানের মালিক/অ্যাডমিন প্যানেলে লগইন করুন',
+              url: '/#/admin/login',
+              icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
+            },
+          ],
         },
         workbox: {
           maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,jpg}'],
+          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          globIgnores: ['**/aistudio/**', '404.html', 'src/assets/**'],
           navigateFallback: '/index.html',
+          cleanupOutdatedCaches: true,
           runtimeCaching: [
+            {
+              urlPattern: /\/src\/assets\/images\/.*\.(?:jpg|jpeg|png|webp)$/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'brand-images-cache',
+                expiration: {
+                  maxEntries: 20,
+                  maxAgeSeconds: 60 * 60 * 24 * 30,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
               handler: 'CacheFirst',

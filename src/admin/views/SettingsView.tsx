@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { History, Save, ShieldCheck, Smartphone, Unlock } from 'lucide-react';
+import { History, Lock, Save, ShieldCheck, Smartphone, Unlock } from 'lucide-react';
 import { formatDateTimeBn } from '../../lib/bn';
 import { DEFAULT_APP_NAME, DEFAULT_BUSINESS_NAME } from '../../lib/constants';
 import { forceUnlockKiosk, saveAppSettings } from '../../lib/db';
 import { getFriendlyBnError } from '../../lib/firebase';
+import { hashKioskPin, normalizeKioskPin } from '../../lib/kioskLock';
 import type { AppSettings, AuditLogEntry } from '../../lib/types';
 
 interface SettingsViewProps {
@@ -29,8 +30,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     address: settings?.address || '',
     autoReturnSeconds: settings?.autoReturnSeconds || 8,
     bannerDefaultDurationSec: settings?.bannerDefaultDurationSec || 5,
+    idleAdTimeoutMinutes: settings?.idleAdTimeoutMinutes || 5,
+    fullScreenAdEnabled: settings?.fullScreenAdEnabled !== false,
+    kioskExitPinHash: settings?.kioskExitPinHash,
     soundEnabled: settings?.soundEnabled ?? true,
   });
+  const [newKioskPin, setNewKioskPin] = useState('');
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -43,16 +48,30 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       address: settings.address || '',
       autoReturnSeconds: settings.autoReturnSeconds || 8,
       bannerDefaultDurationSec: settings.bannerDefaultDurationSec || 5,
+      idleAdTimeoutMinutes: settings.idleAdTimeoutMinutes || 5,
+      fullScreenAdEnabled: settings.fullScreenAdEnabled !== false,
+      kioskExitPinHash: settings.kioskExitPinHash,
       soundEnabled: settings.soundEnabled ?? true,
     });
   }, [settings]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    const cleanedPin = normalizeKioskPin(newKioskPin);
+    if (cleanedPin && cleanedPin.length < 4) {
+      onToast('কাস্টমার মোড এক্সিট পাসওয়ার্ড কমপক্ষে ৪ অক্ষর বা সংখ্যার হতে হবে।', 'error');
+      return;
+    }
+
     setSaving(true);
     try {
-      await saveAppSettings(draft, adminUid, adminEmail);
-      onToast('সিস্টেম সেটিংস সংরক্ষিত হয়েছে।');
+      let pinHash = draft.kioskExitPinHash;
+      if (cleanedPin) {
+        pinHash = await hashKioskPin(cleanedPin);
+      }
+      await saveAppSettings({ ...draft, kioskExitPinHash: pinHash }, adminUid, adminEmail);
+      setNewKioskPin('');
+      onToast('সিস্টেম সেটিংস ও নিরাপত্তার তথ্য সংরক্ষিত হয়েছে।');
     } catch (err) {
       onToast(getFriendlyBnError(err), 'error');
     } finally {
@@ -140,17 +159,87 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               className="w-full h-11 px-3 rounded-xl border border-slate-200 text-sm tabular-nums"
             />
           </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              নিষ্ক্রিয় থাকলে ফুল-স্ক্রিন অ্যাডে ফেরার সময় (মিনিট)
+            </label>
+            <input
+              type="number"
+              min={1}
+              max={60}
+              value={draft.idleAdTimeoutMinutes ?? 5}
+              onChange={(e) =>
+                setDraft({ ...draft, idleAdTimeoutMinutes: Math.max(1, Number(e.target.value) || 5) })
+              }
+              className="w-full h-11 px-3 rounded-xl border border-slate-200 text-sm tabular-nums"
+            />
+          </div>
         </div>
 
-        <label className="flex items-center gap-2.5 text-sm font-semibold text-slate-800 pt-1">
+        <div className="space-y-3 pt-1">
+          <label className="flex items-start gap-3 p-3.5 rounded-2xl border border-emerald-200 bg-emerald-50/50 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={draft.fullScreenAdEnabled !== false}
+              onChange={(e) => setDraft({ ...draft, fullScreenAdEnabled: e.target.checked })}
+              className="w-4 h-4 mt-0.5 accent-emerald-700 shrink-0"
+            />
+            <div>
+              <span className="block text-sm font-bold text-emerald-950">
+                ফুল-স্ক্রিন অ্যাড (স্ক্রিনসেভার) চালু রাখুন
+              </span>
+              <span className="block text-xs text-slate-600 mt-0.5">
+                চালু থাকলে কাস্টমার ডিসপ্লেতে প্রথমে ফুল-স্ক্রিন ব্যানার অ্যাড দেখাবে এবং নির্ধারিত সময় নিষ্ক্রিয় থাকলে স্বয়ংক্রিয়ভাবে আবার অ্যাডে ফিরে যাবে। বন্ধ করলে সরাসরি সার্ভিস মেনু দেখাবে।
+              </span>
+            </div>
+          </label>
+
+          <label className="flex items-center gap-2.5 text-sm font-semibold text-slate-800 px-1">
+            <input
+              type="checkbox"
+              checked={draft.soundEnabled}
+              onChange={(e) => setDraft({ ...draft, soundEnabled: e.target.checked })}
+              className="w-4 h-4 accent-emerald-700"
+            />
+            নতুন রিকোয়েস্ট এলে শব্দ (Notification Sound) বাজান
+          </label>
+        </div>
+
+        {/* Kiosk Exit Password Setting */}
+        <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label
+              htmlFor="admin-kiosk-pin-input"
+              className="text-sm font-bold text-[#0f1f18] flex items-center gap-1.5"
+            >
+              <Lock className="w-4 h-4 text-emerald-700" />
+              কাস্টমার মোড লক/এক্সিট পাসওয়ার্ড পরিবর্তন
+            </label>
+            <span
+              className={`text-xs font-bold px-2.5 py-1 rounded-lg ${
+                settings?.kioskExitPinHash
+                  ? 'bg-emerald-100 text-emerald-900'
+                  : 'bg-amber-100 text-amber-900'
+              }`}
+            >
+              {settings?.kioskExitPinHash
+                ? 'কাস্টম পাসওয়ার্ড চালু আছে'
+                : 'ডিফল্ট পাসওয়ার্ড (১২৩৪) চালু আছে'}
+            </span>
+          </div>
           <input
-            type="checkbox"
-            checked={draft.soundEnabled}
-            onChange={(e) => setDraft({ ...draft, soundEnabled: e.target.checked })}
-            className="w-4 h-4 accent-emerald-700"
+            id="admin-kiosk-pin-input"
+            type="password"
+            autoComplete="new-password"
+            placeholder="নতুন পাসওয়ার্ড লিখুন (কমপক্ষে ৪ সংখ্যা/অক্ষর, পরিবর্তন না করলে ফাঁকা রাখুন)"
+            value={newKioskPin}
+            onChange={(e) => setNewKioskPin(e.target.value)}
+            className="w-full h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-sm"
           />
-          নতুন রিকোয়েস্ট এলে শব্দ (Notification Sound) বাজান
-        </label>
+          <p className="text-xs text-slate-600 leading-relaxed">
+            কাস্টমার ডিসপ্লে চালু থাকলে বের হতে বা অ্যাডমিন প্যানেলে যেতে এই পাসওয়ার্ড লাগবে। ফোনের <strong>App Pinning</strong> চালু করে দিলে কাস্টমার অ্যাপের বাইরেও যেতে পারবে না।
+          </p>
+        </div>
 
         <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100">
           <button
@@ -189,7 +278,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div className="rounded-2xl bg-slate-50 border border-slate-200 p-4 space-y-1.5">
             <p className="font-bold text-[#0f1f18]">১. Android Lock Task Mode (Device Owner — সুপারিশকৃত)</p>
             <p className="text-xs text-slate-600">
-              একটি ফ্যাক্টরি-রিসেট করা Android ফোনে শুধু কাস্টমার ডিসপ্লে (<code className="font-mono">/customer</code>) চালানো ডেডিকেটেড কিয়স্ক র‍্যাপার অ্যাপ বা MDM (যেমন: Google Android Management API) সেটআপ করুন। শুধুমাত্র এই অ্যাপটিই allowlist-এ রাখুন।
+              একটি ফ্যাক্টরি-রিসেট করা Android ফোনে শুধু কাস্টমার ডিসপ্লে (<code className="font-mono">/#/customer</code>) চালানো ডেডিকেটেড কিয়স্ক র‍্যাপার অ্যাপ বা MDM (যেমন: Google Android Management API) সেটআপ করুন। শুধুমাত্র এই অ্যাপটিই allowlist-এ রাখুন।
             </p>
             <p className="text-xs font-mono bg-slate-900 text-emerald-200 rounded-xl px-3 py-2 overflow-x-auto">
               adb shell dpm set-device-owner com.rubaiyapharmacy.kiosk/.DeviceAdminReceiver
@@ -209,7 +298,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               ৩. কিয়স্ক মোড থেকে বের হওয়ার সুরক্ষিত প্রক্রিয়া
             </p>
             <p className="text-xs text-slate-600">
-              কাস্টমার ডিসপ্লেতে কোনো অ্যাডমিন বাটন বা এক্সিট লিংক রাখা হয়নি। মালিক শুধুমাত্র Device Owner র‍্যাপারের গোপন পিন/অ্যাডমিন কমান্ড ব্যবহার করে কিয়স্ক মোড থেকে বের হবেন। অ্যাডমিন প্যানেল সর্বদা মালিকের আলাদা ফোন বা কম্পিউটার থেকে <code className="font-mono">/admin/login</code> ঠিকানায় ব্যবহার করবেন।
+              কাস্টমার ডিসপ্লেতে কোনো অ্যাডমিন বাটন বা এক্সিট লিংক রাখা হয়নি। মালিক শুধুমাত্র Device Owner র‍্যাপারের গোপন পিন/অ্যাডমিন কমান্ড ব্যবহার করে কিয়স্ক মোড থেকে বের হবেন। অ্যাডমিন প্যানেল সর্বদা মালিকের আলাদা ফোন বা কম্পিউটার থেকে <code className="font-mono">/#/admin/login</code> ঠিকানায় ব্যবহার করবেন।
             </p>
           </div>
         </div>

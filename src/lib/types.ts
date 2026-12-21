@@ -34,6 +34,9 @@ export interface AppSettings {
   address?: string;
   autoReturnSeconds: number;
   bannerDefaultDurationSec: number;
+  idleAdTimeoutMinutes?: number;
+  fullScreenAdEnabled?: boolean;
+  kioskExitPinHash?: string;
   soundEnabled: boolean;
   updatedAt?: Timestamp | Date;
 }

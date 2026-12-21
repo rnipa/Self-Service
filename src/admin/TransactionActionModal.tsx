@@ -7,6 +7,7 @@ import {
   Copy,
   Loader2,
   ShieldCheck,
+  Trash2,
   X,
   XCircle,
 } from 'lucide-react';
@@ -24,7 +25,7 @@ import {
   STATUS_STYLES,
   TERMINAL_STATUSES,
 } from '../lib/constants';
-import { transitionTransactionStatus } from '../lib/db';
+import { deleteTransaction, transitionTransactionStatus } from '../lib/db';
 import { getFriendlyBnError } from '../lib/firebase';
 import type { TransactionRecord, TransactionStatus } from '../lib/types';
 
@@ -51,7 +52,22 @@ export const TransactionActionModal: React.FC<TransactionActionModalProps> = ({
   const [externalRef, setExternalRef] = useState(tx.externalRef || '');
   const [rejectReason, setRejectReason] = useState(tx.rejectReason || '');
   const [busyStatus, setBusyStatus] = useState<TransactionStatus | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState('');
+
+  const handleDelete = async () => {
+    setError('');
+    setDeleting(true);
+    try {
+      await deleteTransaction(tx.transactionId, adminUid, adminEmail);
+      onToast(`লেনদেন (${tx.transactionId}) স্থায়ীভাবে ডিলিট করা হয়েছে এবং মোট হিসাব আপডেট হয়েছে।`);
+      onClose();
+    } catch (err) {
+      setError(getFriendlyBnError(err));
+      setDeleting(false);
+    }
+  };
 
   const handleCopy = async (text: string, msg: string) => {
     const ok = await copyToClipboard(text);
@@ -371,6 +387,55 @@ export const TransactionActionModal: React.FC<TransactionActionModalProps> = ({
               )}
             </div>
           )}
+
+          {/* Delete Erroneous Transaction Section */}
+          <div className="pt-3 border-t border-slate-100">
+            {!confirmDelete ? (
+              <button
+                type="button"
+                disabled={Boolean(busyStatus) || deleting}
+                onClick={() => setConfirmDelete(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold transition-colors disabled:opacity-50"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                ভুল লেনদেন ডিলিট করুন
+              </button>
+            ) : (
+              <div className="rounded-2xl bg-rose-50 border border-rose-200 p-3.5 flex flex-wrap items-center justify-between gap-3">
+                <p className="text-xs font-semibold text-rose-900">
+                  নিশ্চিত? ডিলিট করলে মোট লেনদেন ও রিপোর্ট থেকেও বাদ যাবে।
+                </p>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={deleting}
+                    onClick={() => setConfirmDelete(false)}
+                    className="h-9 px-3 rounded-lg bg-white border border-rose-200 text-slate-700 text-xs font-bold"
+                  >
+                    না
+                  </button>
+                  <button
+                    type="button"
+                    disabled={deleting}
+                    onClick={() => void handleDelete()}
+                    className="h-9 px-3 rounded-lg bg-rose-700 hover:bg-rose-800 text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-60"
+                  >
+                    {deleting ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ডিলিট হচ্ছে...
+                      </>
+                    ) : (
+                      <>
+                        <Trash2 className="w-3.5 h-3.5" />
+                        হ্যাঁ, ডিলিট করুন
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </div>

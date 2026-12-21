@@ -1,11 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Banknote, Maximize2, Minimize2, Megaphone, Smartphone, Wallet } from 'lucide-react';
+import { Banknote, Lock, Maximize2, Minimize2, Megaphone, MonitorPlay, Smartphone, Wallet } from 'lucide-react';
+import { KioskUnlockModal } from '../components/KioskUnlockModal';
 import { OfflineBanner } from '../components/OfflineBanner';
 import { ProviderLogo } from '../components/ProviderLogo';
 import { PWAInstallButton } from '../components/PWAInstallButton';
 import { useWakeLock } from '../hooks/useWakeLock';
-import { formatBdtBn } from '../lib/bn';
+import { formatBdtBn, toDate } from '../lib/bn';
 import { BRAND_ASSETS, DEFAULT_APP_NAME, DEFAULT_BUSINESS_NAME } from '../lib/constants';
+import { CACHE_KEYS, readCache } from '../lib/cache';
+import { setKioskModeLocked } from '../lib/kioskLock';
 import {
   subscribeActiveKioskStatus,
   subscribeAnnouncements,
@@ -28,6 +31,7 @@ import type {
 } from '../lib/types';
 import { BannerSlider } from './BannerSlider';
 import { CashOutFlowModal } from './CashOutFlowModal';
+import { FullScreenAdOverlay } from './FullScreenAdOverlay';
 import { KioskStatusScreen } from './KioskStatusScreen';
 import { ServiceFlowModal } from './ServiceFlowModal';
 
@@ -46,24 +50,51 @@ function getOrCreateSessionToken(): string {
   }
 }
 
-export const CustomerKioskApp: React.FC = () => {
+interface CustomerKioskAppProps {
+  onExitKiosk?: () => void;
+}
+
+export const CustomerKioskApp: React.FC<CustomerKioskAppProps> = ({ onExitKiosk }) => {
   // Keep dedicated counter Android phone awake whenever supported
   useWakeLock(true);
 
   const [sessionToken] = useState<string>(() => getOrCreateSessionToken());
-  const [settings, setSettings] = useState<AppSettings | null>(null);
-  const [services, setServices] = useState<ServiceProvider[]>([]);
-  const [cashOutSettings, setCashOutSettings] = useState<CashOutSetting[]>([]);
-  const [qrCodes, setQrCodes] = useState<StaticQRCode[]>([]);
-  const [banners, setBanners] = useState<PromotionalBanner[]>([]);
-  const [announcements, setAnnouncements] = useState<Announcement[]>([]);
-  const [messages, setMessages] = useState<CustomerMessage[]>([]);
+  const [settings, setSettings] = useState<AppSettings | null>(() =>
+    readCache<AppSettings>(CACHE_KEYS.settings)
+  );
+  const [services, setServices] = useState<ServiceProvider[]>(
+    () => readCache<ServiceProvider[]>(CACHE_KEYS.services) || []
+  );
+  const [cashOutSettings, setCashOutSettings] = useState<CashOutSetting[]>(
+    () => readCache<CashOutSetting[]>(CACHE_KEYS.cashOutSettings) || []
+  );
+  const [qrCodes, setQrCodes] = useState<StaticQRCode[]>(
+    () => readCache<StaticQRCode[]>(CACHE_KEYS.qrCodes) || []
+  );
+  const [banners, setBanners] = useState<PromotionalBanner[]>(
+    () => readCache<PromotionalBanner[]>(CACHE_KEYS.banners) || []
+  );
+  const [announcements, setAnnouncements] = useState<Announcement[]>(
+    () => readCache<Announcement[]>(CACHE_KEYS.announcements) || []
+  );
+  const [messages, setMessages] = useState<CustomerMessage[]>(
+    () => readCache<CustomerMessage[]>(CACHE_KEYS.messages) || []
+  );
   const [kioskStatus, setKioskStatus] = useState<ActiveKioskStatus | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState<boolean>(() => {
+    const cachedServices = readCache<ServiceProvider[]>(CACHE_KEYS.services);
+    const cachedCashOut = readCache<CashOutSetting[]>(CACHE_KEYS.cashOutSettings);
+    return !(
+      (cachedServices && cachedServices.length > 0) ||
+      (cachedCashOut && cachedCashOut.length > 0)
+    );
+  });
   const [isFullscreen, setIsFullscreen] = useState(false);
 
   const [selectedService, setSelectedService] = useState<ServiceProvider | null>(null);
   const [selectedCashOut, setSelectedCashOut] = useState<CashOutSetting | null>(null);
+  const [showFullScreenAd, setShowFullScreenAd] = useState(true);
+  const [showUnlockModal, setShowUnlockModal] = useState(false);
   const [dismissedTxId, setDismissedTxId] = useState<string>(() => {
     try {
       return localStorage.getItem(DISMISSED_TX_KEY) || '';
@@ -71,6 +102,26 @@ export const CustomerKioskApp: React.FC = () => {
       return '';
     }
   });
+
+  // Persist device kiosk lock so reload/reopen stays inside Customer View until unlocked with password
+  useEffect(() => {
+    setKioskModeLocked(true);
+  }, []);
+
+  const handleUnlockedExit = useCallback(async () => {
+    setKioskModeLocked(false);
+    setShowUnlockModal(false);
+    try {
+      if (document.fullscreenElement && document.exitFullscreen) {
+        await document.exitFullscreen();
+      }
+    } catch {
+      // Ignore fullscreen exit errors
+    }
+    if (onExitKiosk) {
+      onExitKiosk();
+    }
+  }, [onExitKiosk]);
 
   useEffect(() => {
     const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
@@ -100,10 +151,23 @@ export const CustomerKioskApp: React.FC = () => {
     return () => unsubs.forEach((u) => u());
   }, []);
 
+  const enterFullscreen = useCallback(async () => {
+    try {
+      if (document.fullscreenElement || !document.documentElement.requestFullscreen) return;
+      try {
+        await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
+      } catch {
+        await document.documentElement.requestFullscreen();
+      }
+    } catch {
+      // Browser may disallow fullscreen
+    }
+  }, []);
+
   const toggleFullscreen = async () => {
     try {
       if (!document.fullscreenElement) {
-        await document.documentElement.requestFullscreen();
+        await enterFullscreen();
       } else {
         await document.exitFullscreen();
       }
@@ -111,6 +175,17 @@ export const CustomerKioskApp: React.FC = () => {
       // Browser may disallow fullscreen
     }
   };
+
+  // Auto-hide Chrome address bar on the very first customer interaction
+  useEffect(() => {
+    const onFirstGesture = () => {
+      void enterFullscreen();
+    };
+    window.addEventListener('pointerdown', onFirstGesture, { once: true, passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', onFirstGesture);
+    };
+  }, [enterFullscreen]);
 
   const handleDismissTerminal = useCallback((txId: string) => {
     setDismissedTxId(txId);
@@ -154,12 +229,81 @@ export const CustomerKioskApp: React.FC = () => {
     [announcements]
   );
 
+  // Prevent old completed receipts from blocking the Full-Screen Ad on a newly opened kiosk browser
+  const isStaleTerminal = useMemo(() => {
+    if (!kioskStatus || kioskStatus.lockActive) return false;
+    const isTerminal =
+      kioskStatus.status === 'SUCCESS' ||
+      kioskStatus.status === 'REJECTED' ||
+      kioskStatus.status === 'FAILED' ||
+      kioskStatus.status === 'CANCELLED';
+    if (!isTerminal) return false;
+    const updated = toDate(kioskStatus.updatedAt);
+    if (!updated) return false;
+    return Date.now() - updated.getTime() > 60 * 1000;
+  }, [kioskStatus]);
+
   // Determine whether to show the dedicated Processing / Success / Rejected screen
-  const showStatusScreen =
+  const showStatusScreen = Boolean(
     kioskStatus &&
     kioskStatus.status !== 'IDLE' &&
     kioskStatus.transactionId !== '' &&
-    (kioskStatus.lockActive || kioskStatus.transactionId !== dismissedTxId);
+    (kioskStatus.lockActive ||
+      (!isStaleTerminal && kioskStatus.transactionId !== dismissedTxId))
+  );
+
+  // Admin ON/OFF toggle for Full-Screen Ad screensaver (default ON)
+  const isFullScreenAdEnabled = settings?.fullScreenAdEnabled !== false;
+  const shouldShowFullScreenAd = isFullScreenAdEnabled && showFullScreenAd;
+
+  // Automatic inactivity return to Full-Screen Ad (default: 5 minutes).
+  // NEVER interrupts an active transaction/processing/success/rejected screen.
+  const idleTimeoutMs = Math.max(1, Math.min(60, settings?.idleAdTimeoutMinutes ?? 5)) * 60 * 1000;
+
+  useEffect(() => {
+    if (!isFullScreenAdEnabled || shouldShowFullScreenAd || showStatusScreen) return;
+
+    let lastX = -1;
+    let lastY = -1;
+
+    const triggerAd = () => {
+      setSelectedService(null);
+      setSelectedCashOut(null);
+      setShowFullScreenAd(true);
+    };
+
+    let timer = window.setTimeout(triggerAd, idleTimeoutMs);
+
+    const resetTimer = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(triggerAd, idleTimeoutMs);
+    };
+
+    const handleMouseMove = (e: MouseEvent) => {
+      if (lastX < 0 || lastY < 0) {
+        lastX = e.clientX;
+        lastY = e.clientY;
+        return;
+      }
+      if (Math.abs(e.clientX - lastX) > 10 || Math.abs(e.clientY - lastY) > 10) {
+        lastX = e.clientX;
+        lastY = e.clientY;
+        resetTimer();
+      }
+    };
+
+    const activeEvents = ['pointerdown', 'touchstart', 'keydown', 'input', 'wheel'] as const;
+    activeEvents.forEach((ev) => window.addEventListener(ev, resetTimer, { passive: true }));
+    window.addEventListener('scroll', resetTimer, { passive: true, capture: true });
+    window.addEventListener('mousemove', handleMouseMove, { passive: true });
+
+    return () => {
+      window.clearTimeout(timer);
+      activeEvents.forEach((ev) => window.removeEventListener(ev, resetTimer));
+      window.removeEventListener('scroll', resetTimer, { capture: true });
+      window.removeEventListener('mousemove', handleMouseMove);
+    };
+  }, [isFullScreenAdEnabled, shouldShowFullScreenAd, showStatusScreen, idleTimeoutMs]);
 
   if (showStatusScreen && kioskStatus) {
     return (
@@ -181,6 +325,33 @@ export const CustomerKioskApp: React.FC = () => {
     activeAnnouncements.length > 0
       ? activeAnnouncements.join('   •   ')
       : 'রুবাইয়া ফার্মেসিতে আপনাকে স্বাগতম! লেনদেনের আগে মোবাইল নম্বরটি ভালোভাবে যাচাই করে নিন।';
+
+  if (shouldShowFullScreenAd) {
+    return (
+      <>
+        <FullScreenAdOverlay
+          banners={banners}
+          businessName={businessName}
+          appName={appName}
+          defaultDurationSec={settings?.bannerDefaultDurationSec || 5}
+          announcements={activeAnnouncements}
+          onStart={() => {
+            void enterFullscreen();
+            setShowFullScreenAd(false);
+          }}
+          onRequestUnlock={() => setShowUnlockModal(true)}
+        />
+        {showUnlockModal && (
+          <KioskUnlockModal
+            pinHash={settings?.kioskExitPinHash}
+            onUnlocked={() => void handleUnlockedExit()}
+            onCancel={() => setShowUnlockModal(false)}
+          />
+        )}
+        <OfflineBanner />
+      </>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#f3f7f4] text-[#0f1f18] flex flex-col">
@@ -205,6 +376,22 @@ export const CustomerKioskApp: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            {isFullScreenAdEnabled && (
+              <button
+                type="button"
+                onClick={() => {
+                  void enterFullscreen();
+                  setSelectedService(null);
+                  setSelectedCashOut(null);
+                  setShowFullScreenAd(true);
+                }}
+                aria-label="ফুল-স্ক্রিন অ্যাড দেখুন"
+                title="ফুল-স্ক্রিন অ্যাড দেখুন"
+                className="w-10 h-10 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-900 flex items-center justify-center transition-colors shrink-0"
+              >
+                <MonitorPlay className="w-4 h-4" />
+              </button>
+            )}
             <PWAInstallButton variant="light" />
             {typeof document !== 'undefined' && document.fullscreenEnabled && (
               <button
@@ -220,6 +407,15 @@ export const CustomerKioskApp: React.FC = () => {
                 )}
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => setShowUnlockModal(true)}
+              aria-label="কাস্টমার মোড আনলক করুন"
+              title="পাসওয়ার্ড দিয়ে বের হন"
+              className="w-10 h-10 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center transition-colors shrink-0"
+            >
+              <Lock className="w-4 h-4" />
+            </button>
           </div>
         </div>
       </header>
@@ -461,6 +657,14 @@ export const CustomerKioskApp: React.FC = () => {
           sessionToken={sessionToken}
           onClose={() => setSelectedCashOut(null)}
           onSubmitted={handleSubmitted}
+        />
+      )}
+
+      {showUnlockModal && (
+        <KioskUnlockModal
+          pinHash={settings?.kioskExitPinHash}
+          onUnlocked={() => void handleUnlockedExit()}
+          onCancel={() => setShowUnlockModal(false)}
         />
       )}
 

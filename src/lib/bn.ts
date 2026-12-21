@@ -117,11 +117,16 @@ export function generateSafeId(prefix = 'item'): string {
   return `${clean}-${Date.now().toString(36)}-${rand}`;
 }
 
-export function toDate(value?: Timestamp | Date | null): Date | null {
+export function toDate(value?: Timestamp | Date | { seconds?: number; nanoseconds?: number } | null): Date | null {
   if (!value) return null;
   if (value instanceof Date) return value;
   if (typeof (value as Timestamp).toDate === 'function') {
     return (value as Timestamp).toDate();
+  }
+  if (typeof (value as { seconds?: number }).seconds === 'number') {
+    const secs = (value as { seconds: number }).seconds;
+    const nanos = Number((value as { nanoseconds?: number }).nanoseconds || 0);
+    return new Date(secs * 1000 + Math.floor(nanos / 1e6));
   }
   return null;
 }

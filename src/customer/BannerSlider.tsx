@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight, Sparkles } from 'lucide-react';
 import type { PromotionalBanner } from '../lib/types';
 
@@ -11,29 +11,34 @@ export const BannerSlider: React.FC<BannerSliderProps> = ({
   banners,
   defaultDurationSec = 5,
 }) => {
-  const activeBanners = banners.filter((b) => b.active);
+  const activeBanners = useMemo(
+    () =>
+      banners
+        .filter((b) => b.active)
+        .slice()
+        .sort((a, b) => (a.order ?? 0) - (b.order ?? 0)),
+    [banners]
+  );
   const [index, setIndex] = useState(0);
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
 
-  useEffect(() => {
-    if (activeBanners.length <= 1) {
-      setIndex(0);
-      return;
-    }
-    const current = activeBanners[index % activeBanners.length];
-    const durationMs = Math.max(2, current?.durationSec || defaultDurationSec) * 1000;
-    const timer = window.setTimeout(() => {
-      setIndex((prev) => (prev + 1) % activeBanners.length);
-    }, durationMs);
-    return () => window.clearTimeout(timer);
-  }, [activeBanners, index, defaultDurationSec]);
+  const count = activeBanners.length;
+  const safeIndex = count > 0 ? index % count : 0;
+  const current = count > 0 ? activeBanners[safeIndex] : null;
+  const durationSec = Math.max(2, Number(current?.durationSec) || defaultDurationSec || 5);
 
-  if (activeBanners.length === 0) {
+  useEffect(() => {
+    if (count <= 1) return;
+    const timer = window.setTimeout(() => {
+      setIndex((prev) => (prev + 1) % count);
+    }, durationSec * 1000);
+    return () => window.clearTimeout(timer);
+  }, [count, safeIndex, durationSec]);
+
+  if (!current) {
     return null;
   }
 
-  const safeIndex = index % activeBanners.length;
-  const current = activeBanners[safeIndex];
   const showImage = current.imageUrl && !failedImages[current.id];
 
   return (

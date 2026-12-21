@@ -74,7 +74,7 @@ service cloud.firestore {
 
     function isValidAppSettings(data) {
       return data.keys().hasAll(['businessName', 'appName', 'autoReturnSeconds', 'bannerDefaultDurationSec', 'soundEnabled', 'updatedAt'])
-        && data.keys().hasOnly(['businessName', 'appName', 'tagline', 'contactPhone', 'address', 'autoReturnSeconds', 'bannerDefaultDurationSec', 'soundEnabled', 'updatedAt'])
+        && data.keys().hasOnly(['businessName', 'appName', 'tagline', 'contactPhone', 'address', 'autoReturnSeconds', 'bannerDefaultDurationSec', 'idleAdTimeoutMinutes', 'fullScreenAdEnabled', 'kioskExitPinHash', 'soundEnabled', 'updatedAt'])
         && data.businessName is string && data.businessName.size() >= 1 && data.businessName.size() <= 120
         && data.appName is string && data.appName.size() >= 1 && data.appName.size() <= 120
         && isOptionalString(data, 'tagline', 200)
@@ -82,6 +82,9 @@ service cloud.firestore {
         && isOptionalString(data, 'address', 240)
         && data.autoReturnSeconds is number && data.autoReturnSeconds >= 3 && data.autoReturnSeconds <= 60
         && data.bannerDefaultDurationSec is number && data.bannerDefaultDurationSec >= 2 && data.bannerDefaultDurationSec <= 30
+        && (!('idleAdTimeoutMinutes' in data) || (data.idleAdTimeoutMinutes is number && data.idleAdTimeoutMinutes >= 1 && data.idleAdTimeoutMinutes <= 60))
+        && (!('fullScreenAdEnabled' in data) || data.fullScreenAdEnabled is bool)
+        && (!('kioskExitPinHash' in data) || (data.kioskExitPinHash is string && data.kioskExitPinHash.matches('^[a-f0-9]{64}$')))
         && data.soundEnabled is bool
         && data.updatedAt is timestamp;
     }
@@ -472,7 +475,7 @@ service cloud.firestore {
           existing().serviceCategory != 'CASHOUT' ||
           (incoming().cashDeliveryConfirmed == true && incoming().paymentVerifiedManually == true)
         );
-      allow delete: if false;
+      allow delete: if isValidId(txId) && isAdmin();
     }
 
     // ---------------------------------------------------------

@@ -1,0 +1,249 @@
+name: Build Android APK
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-apk:
+    name: Build Rubaiya Self-Service APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup Java 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install web dependencies
+        run: npm install --legacy-peer-deps
+
+      - name: Build production web bundle
+        run: npm run build
+
+      - name: Verify dist output
+        run: |
+          test -f dist/index.html
+          ls -la dist
+
+      - name: Install Capacitor 7 and create Android project
+        run: |
+          npm install --no-save --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
+          rm -rf android
+          npx cap add android
+
+      - name: Customize Android icons, Bengali name, fullscreen kiosk mode & manifest
+        run: |
+          python3 -m pip install --quiet pillow
+          python3 - <<'PY'
+          import os
+          import re
+          from PIL import Image
+
+          src_icon = "public/pwa-512x512.png"
+          res_dir = "android/app/src/main/res"
+
+          if os.path.exists(src_icon):
+              base = Image.open(src_icon).convert("RGBA")
+              launcher_sizes = {
+                  "mipmap-mdpi": 48,
+                  "mipmap-hdpi": 72,
+                  "mipmap-xhdpi": 96,
+                  "mipmap-xxhdpi": 144,
+                  "mipmap-xxxhdpi": 192,
+              }
+              fg_sizes = {
+                  "mipmap-mdpi": 108,
+                  "mipmap-hdpi": 162,
+                  "mipmap-xhdpi": 216,
+                  "mipmap-xxhdpi": 324,
+                  "mipmap-xxxhdpi": 432,
+              }
+              for folder, size in launcher_sizes.items():
+                  out_dir = os.path.join(res_dir, folder)
+                  os.makedirs(out_dir, exist_ok=True)
+                  resized = base.resize((size, size), Image.Resampling.LANCZOS)
+                  resized.save(os.path.join(out_dir, "ic_launcher.png"), "PNG")
+                  resized.save(os.path.join(out_dir, "ic_launcher_round.png"), "PNG")
+
+              for folder, canvas_size in fg_sizes.items():
+                  out_dir = os.path.join(res_dir, folder)
+                  os.makedirs(out_dir, exist_ok=True)
+                  canvas = Image.new("RGBA", (canvas_size, canvas_size), (2, 44, 34, 255))
+                  inner_size = int(canvas_size * 0.68)
+                  resized = base.resize((inner_size, inner_size), Image.Resampling.LANCZOS)
+                  offset = (canvas_size - inner_size) // 2
+                  canvas.paste(resized, (offset, offset), resized)
+                  canvas.save(os.path.join(out_dir, "ic_launcher_foreground.png"), "PNG")
+
+          bg_xml = os.path.join(res_dir, "values", "ic_launcher_background.xml")
+          os.makedirs(os.path.dirname(bg_xml), exist_ok=True)
+          with open(bg_xml, "w", encoding="utf-8") as f:
+              f.write(
+                  '<?xml version="1.0" encoding="utf-8"?>\n'
+                  '<resources>\n'
+                  '    <color name="ic_launcher_background">#022c22</color>\n'
+                  '</resources>\n'
+              )
+
+          strings_path = os.path.join(res_dir, "values", "strings.xml")
+          with open(strings_path, "w", encoding="utf-8") as f:
+              f.write(
+                  '<?xml version="1.0" encoding="utf-8"?>\n'
+                  '<resources>\n'
+                  '    <string name="app_name">রুবাইয়া সেবা</string>\n'
+                  '    <string name="title_activity_main">রুবাইয়া সেবা</string>\n'
+                  '    <string name="package_name">com.rubaiyapharmacy.selfservice</string>\n'
+                  '    <string name="custom_url_scheme">com.rubaiyapharmacy.selfservice</string>\n'
+                  '</resources>\n'
+              )
+
+          manifest_path = "android/app/src/main/AndroidManifest.xml"
+          with open(manifest_path, "r", encoding="utf-8") as f:
+              manifest = f.read()
+
+          for perm in [
+              "android.permission.INTERNET",
+              "android.permission.ACCESS_NETWORK_STATE",
+              "android.permission.WAKE_LOCK",
+          ]:
+              if perm not in manifest:
+                  manifest = manifest.replace(
+                      "</manifest>",
+                      f'    <uses-permission android:name="{perm}" />\n</manifest>',
+                  )
+
+          if "android:usesCleartextTraffic" in manifest:
+              manifest = re.sub(
+                  r'android:usesCleartextTraffic="[^"]*"',
+                  'android:usesCleartextTraffic="false"',
+                  manifest,
+              )
+          else:
+              manifest = manifest.replace(
+                  "<application",
+                  '<application\n        android:usesCleartextTraffic="false"',
+                  1,
+              )
+
+          with open(manifest_path, "w", encoding="utf-8") as f:
+              f.write(manifest)
+
+          main_activity_path = "android/app/src/main/java/com/rubaiyapharmacy/selfservice/MainActivity.java"
+          os.makedirs(os.path.dirname(main_activity_path), exist_ok=True)
+          main_activity_java = """
+          package com.rubaiyapharmacy.selfservice;
+
+          import android.os.Bundle;
+          import android.view.WindowManager;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+          import androidx.activity.OnBackPressedCallback;
+          import androidx.core.view.WindowCompat;
+          import androidx.core.view.WindowInsetsCompat;
+          import androidx.core.view.WindowInsetsControllerCompat;
+          import com.getcapacitor.BridgeActivity;
+
+          public class MainActivity extends BridgeActivity {
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+
+                  // Keep counter phone screen awake for kiosk use
+                  getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+
+                  // True immersive fullscreen (hides status bar & navigation bar)
+                  applyImmersiveFullscreen();
+
+                  // Maximize localStorage & cache speed in WebView
+                  if (getBridge() != null && getBridge().getWebView() != null) {
+                      WebView webView = getBridge().getWebView();
+                      WebSettings settings = webView.getSettings();
+                      settings.setDomStorageEnabled(true);
+                      settings.setDatabaseEnabled(true);
+                      settings.setCacheMode(WebSettings.LOAD_DEFAULT);
+                      settings.setMediaPlaybackRequiresUserGesture(false);
+                  }
+
+                  // Prevent accidental exit from kiosk via hardware back button
+                  getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+                      @Override
+                      public void handleOnBackPressed() {
+                          if (getBridge() != null && getBridge().getWebView() != null && getBridge().getWebView().canGoBack()) {
+                              getBridge().getWebView().goBack();
+                          }
+                      }
+                  });
+              }
+
+              @Override
+              public void onWindowFocusChanged(boolean hasFocus) {
+                  super.onWindowFocusChanged(hasFocus);
+                  if (hasFocus) {
+                      applyImmersiveFullscreen();
+                  }
+              }
+
+              private void applyImmersiveFullscreen() {
+                  WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+                  WindowInsetsControllerCompat controller =
+                      WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+                  if (controller != null) {
+                      controller.setSystemBarsBehavior(
+                          WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                      );
+                      controller.hide(WindowInsetsCompat.Type.systemBars());
+                  }
+              }
+          }
+          """
+          # Dedent safely
+          import textwrap
+          with open(main_activity_path, "w", encoding="utf-8") as f:
+              f.write(textwrap.dedent(main_activity_java).lstrip())
+
+          print("Android customization completed successfully.")
+          PY
+
+      - name: Sync web bundle into Android project
+        run: npx cap sync android
+
+      - name: Build Debug APK with Gradle
+        run: |
+          chmod +x android/gradlew
+          cd android
+          ./gradlew assembleDebug --no-daemon --stacktrace
+
+      - name: Stage APK file
+        run: |
+          APK_PATH="android/app/build/outputs/apk/debug/app-debug.apk"
+          test -f "$APK_PATH"
+          cp "$APK_PATH" rubaiya-self-service.apk
+          ls -lh rubaiya-self-service.apk
+
+      - name: Upload downloadable APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: rubaiya-self-service-apk
+          path: rubaiya-self-service.apk
+          retention-days: 90
+          if-no-files-found: error

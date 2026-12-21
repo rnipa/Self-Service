@@ -110,12 +110,29 @@
   animation: fade-up 0.32s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
+@keyframes ad-progress-fill {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+.animate-ad-progress {
+  transform-origin: left center;
+  animation-name: ad-progress-fill;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-marquee,
   .animate-float-soft,
   .animate-pulse-ring,
   .animate-indeterminate,
-  .animate-fade-up {
+  .animate-fade-up,
+  .animate-ad-progress {
     animation: none !important;
   }
 }

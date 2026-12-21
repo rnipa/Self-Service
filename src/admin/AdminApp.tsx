@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
-import { doc, getDoc } from 'firebase/firestore';
+import { doc, getDoc, getDocFromCache } from 'firebase/firestore';
 import {
+  ArrowLeftRight,
   Banknote,
   BarChart3,
   BellRing,
@@ -18,9 +19,9 @@ import {
   X,
 } from 'lucide-react';
 import { OfflineBanner } from '../components/OfflineBanner';
-import { PWAInstallButton } from '../components/PWAInstallButton';
 import { Toast, type ToastMessage } from '../components/Toast';
 import { playNotificationChime, toBnDigits } from '../lib/bn';
+import { CACHE_KEYS, readCache } from '../lib/cache';
 import {
   BOOTSTRAPPED_ADMIN_EMAIL,
   BRAND_ASSETS,
@@ -43,6 +44,7 @@ import {
   subscribeTransactions,
 } from '../lib/db';
 import { auth, db } from '../lib/firebase';
+import { getLastAdminRoute, setDeviceMode, setLastAdminRoute } from '../lib/kioskLock';
 import type {
   AdminUser,
   Announcement,
@@ -73,6 +75,7 @@ import { TransactionsView } from './views/TransactionsView';
 interface AdminAppProps {
   pathname: string;
   navigate: (to: string, replace?: boolean) => void;
+  onResetMode?: () => void;
 }
 
 const NAV_ITEMS = [
@@ -89,20 +92,36 @@ const NAV_ITEMS = [
   { path: '/admin/profile', label: 'অ্যাডমিন প্রোফাইল', icon: UserCircle2 },
 ];
 
-export const AdminApp: React.FC<AdminAppProps> = ({ pathname, navigate }) => {
+export const AdminApp: React.FC<AdminAppProps> = ({ pathname, navigate, onResetMode }) => {
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const [isAuthorized, setIsAuthorized] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
-  const [settings, setSettings] = useState<AppSettings | null>(null);
-  const [services, setServices] = useState<ServiceProvider[]>([]);
-  const [serviceTypes, setServiceTypes] = useState<ServiceType[]>([]);
-  const [cashOutSettings, setCashOutSettings] = useState<CashOutSetting[]>([]);
-  const [qrCodes, setQrCodes] = useState<StaticQRCode[]>([]);
-  const [banners, setBanners] = useState<PromotionalBanner[]>([]);
-  const [announcements, setAnnouncements] = useState<Announcement[]>([]);
-  const [messages, setMessages] = useState<CustomerMessage[]>([]);
+  const [settings, setSettings] = useState<AppSettings | null>(() =>
+    readCache<AppSettings>(CACHE_KEYS.settings)
+  );
+  const [services, setServices] = useState<ServiceProvider[]>(
+    () => readCache<ServiceProvider[]>(CACHE_KEYS.services) || []
+  );
+  const [serviceTypes, setServiceTypes] = useState<ServiceType[]>(
+    () => readCache<ServiceType[]>(CACHE_KEYS.serviceTypes) || []
+  );
+  const [cashOutSettings, setCashOutSettings] = useState<CashOutSetting[]>(
+    () => readCache<CashOutSetting[]>(CACHE_KEYS.cashOutSettings) || []
+  );
+  const [qrCodes, setQrCodes] = useState<StaticQRCode[]>(
+    () => readCache<StaticQRCode[]>(CACHE_KEYS.qrCodes) || []
+  );
+  const [banners, setBanners] = useState<PromotionalBanner[]>(
+    () => readCache<PromotionalBanner[]>(CACHE_KEYS.banners) || []
+  );
+  const [announcements, setAnnouncements] = useState<Announcement[]>(
+    () => readCache<Announcement[]>(CACHE_KEYS.announcements) || []
+  );
+  const [messages, setMessages] = useState<CustomerMessage[]>(
+    () => readCache<CustomerMessage[]>(CACHE_KEYS.messages) || []
+  );
   const [transactions, setTransactions] = useState<TransactionRecord[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
   const [admins, setAdmins] = useState<AdminUser[]>([]);
@@ -134,8 +153,8 @@ export const AdminApp: React.FC<AdminAppProps> = ({ pathname, navigate }) => {
 
       if (u.email === BOOTSTRAPPED_ADMIN_EMAIL) {
         setIsAuthorized(true);
-        await ensureAdminProfile(u.uid, u.email, u.displayName || 'মালিক', 'OWNER');
         setAuthReady(true);
+        void ensureAdminProfile(u.uid, u.email, u.displayName || 'মালিক', 'OWNER').catch(() => {});
         return;
       }
 
@@ -143,7 +162,12 @@ export const AdminApp: React.FC<AdminAppProps> = ({ pathname, navigate }) => {
         const snap = await getDoc(doc(db, 'admins', u.uid));
         setIsAuthorized(snap.exists() && snap.data().active !== false);
       } catch {
-        setIsAuthorized(false);
+        try {
+          const cached = await getDocFromCache(doc(db, 'admins', u.uid));
+          setIsAuthorized(cached.exists() && cached.data().active !== false);
+        } catch {
+          setIsAuthorized(false);
+        }
       } finally {
         setAuthReady(true);
       }
@@ -151,15 +175,24 @@ export const AdminApp: React.FC<AdminAppProps> = ({ pathname, navigate }) => {
     return () => unsub();
   }, []);
 
-  // Redirect authenticated admin away from /admin or /admin/login to /admin/dashboard
+  // Redirect authenticated admin away from /admin or /admin/login to their last visited page
   useEffect(() => {
     if (!authReady) return;
     if (isAuthorized && (pathname === '/admin' || pathname === '/admin/' || pathname === '/admin/login')) {
-      navigate('/admin/dashboard', true);
+      navigate(getLastAdminRoute(), true);
     } else if (!isAuthorized && pathname !== '/admin/login') {
       navigate('/admin/login', true);
     }
   }, [authReady, isAuthorized, pathname, navigate]);
+
+  // Persist Admin mode and last visited Admin sub-page so reopening the app lands right back here
+  useEffect(() => {
+    if (!authReady) return;
+    setDeviceMode('ADMIN');
+    if (isAuthorized && pathname.startsWith('/admin/') && pathname !== '/admin/login') {
+      setLastAdminRoute(pathname);
+    }
+  }, [authReady, isAuthorized, pathname]);
 
   // Real-time Firestore listeners (only after auth & role confirmed!)
   useEffect(() => {
@@ -236,6 +269,13 @@ export const AdminApp: React.FC<AdminAppProps> = ({ pathname, navigate }) => {
         <AdminLogin
           unauthorizedEmail={user && !isAuthorized ? user.email : null}
           onSignOut={user ? () => void handleSignOut() : undefined}
+          onBackToModeSelect={() => {
+            if (onResetMode) onResetMode();
+            else {
+              setDeviceMode('UNSET');
+              navigate('/', true);
+            }
+          }}
         />
         <OfflineBanner />
       </>
@@ -260,6 +300,8 @@ export const AdminApp: React.FC<AdminAppProps> = ({ pathname, navigate }) => {
           <TransactionsView
             transactions={transactions}
             services={services}
+            adminUid={adminUid}
+            adminEmail={adminEmail}
             onSelectTx={setSelectedTx}
             onToast={showToast}
           />
@@ -422,7 +464,21 @@ export const AdminApp: React.FC<AdminAppProps> = ({ pathname, navigate }) => {
           })}
         </nav>
 
-        <div className="p-3 border-t border-white/10 shrink-0">
+        <div className="p-3 border-t border-white/10 space-y-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              if (onResetMode) onResetMode();
+              else {
+                setDeviceMode('UNSET');
+                navigate('/', true);
+              }
+            }}
+            className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-800/70 hover:bg-emerald-700 text-emerald-50 text-xs font-bold transition-colors"
+          >
+            <ArrowLeftRight className="w-4 h-4" />
+            মোড নির্বাচনে ফিরুন
+          </button>
           <button
             type="button"
             onClick={() => void handleSignOut()}
@@ -457,7 +513,6 @@ export const AdminApp: React.FC<AdminAppProps> = ({ pathname, navigate }) => {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            <PWAInstallButton variant="light" />
             <button
               type="button"
               onClick={() => navigate('/admin/requests')}

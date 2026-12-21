@@ -26,6 +26,8 @@ export async function seedInitialCatalog(adminUid: string, adminEmail: string): 
       address: 'রুবাইয়া ফার্মেসি',
       autoReturnSeconds: 8,
       bannerDefaultDurationSec: 5,
+      idleAdTimeoutMinutes: 5,
+      fullScreenAdEnabled: true,
       soundEnabled: true,
       updatedAt: now,
     });

@@ -20,6 +20,7 @@ import {
   maskMobileBn,
   normalizeMobile,
 } from './bn';
+import { CACHE_KEYS, readCache, writeCache } from './cache';
 import { TERMINAL_STATUSES } from './constants';
 import { db, handleFirestoreError, OperationType } from './firebase';
 import type {
@@ -39,15 +40,21 @@ import type {
 } from './types';
 
 // ------------------------------------------------------------------
-// Public Real-Time Subscriptions (used by Customer Kiosk Display)
+// Public Real-Time Subscriptions (Instant localStorage Cache + Live Sync)
 // ------------------------------------------------------------------
 export function subscribeAppSettings(
   onData: (settings: AppSettings | null) => void,
   onError?: (err: unknown) => void
 ): Unsubscribe {
+  const cached = readCache<AppSettings>(CACHE_KEYS.settings);
+  if (cached) onData(cached);
   return onSnapshot(
     doc(db, 'settings', 'app_config'),
-    (snap) => onData(snap.exists() ? (snap.data() as AppSettings) : null),
+    (snap) => {
+      const val = snap.exists() ? (snap.data() as AppSettings) : null;
+      if (val) writeCache(CACHE_KEYS.settings, val);
+      onData(val);
+    },
     (err) => {
       if (onError) onError(err);
       else handleFirestoreError(err, OperationType.GET, 'settings/app_config');
@@ -59,10 +66,16 @@ export function subscribeServices(
   onData: (items: ServiceProvider[]) => void,
   onError?: (err: unknown) => void
 ): Unsubscribe {
+  const cached = readCache<ServiceProvider[]>(CACHE_KEYS.services);
+  if (cached && cached.length > 0) onData(cached);
   const q = query(collection(db, 'services'), orderBy('displayOrder', 'asc'), limit(100));
   return onSnapshot(
     q,
-    (snap) => onData(snap.docs.map((d) => d.data() as ServiceProvider)),
+    (snap) => {
+      const items = snap.docs.map((d) => d.data() as ServiceProvider);
+      writeCache(CACHE_KEYS.services, items);
+      onData(items);
+    },
     (err) => {
       if (onError) onError(err);
       else handleFirestoreError(err, OperationType.LIST, 'services');
@@ -74,10 +87,16 @@ export function subscribeServiceTypes(
   onData: (items: ServiceType[]) => void,
   onError?: (err: unknown) => void
 ): Unsubscribe {
+  const cached = readCache<ServiceType[]>(CACHE_KEYS.serviceTypes);
+  if (cached && cached.length > 0) onData(cached);
   const q = query(collection(db, 'service_types'), orderBy('order', 'asc'), limit(50));
   return onSnapshot(
     q,
-    (snap) => onData(snap.docs.map((d) => d.data() as ServiceType)),
+    (snap) => {
+      const items = snap.docs.map((d) => d.data() as ServiceType);
+      writeCache(CACHE_KEYS.serviceTypes, items);
+      onData(items);
+    },
     (err) => {
       if (onError) onError(err);
       else handleFirestoreError(err, OperationType.LIST, 'service_types');
@@ -89,10 +108,16 @@ export function subscribeCashOutSettings(
   onData: (items: CashOutSetting[]) => void,
   onError?: (err: unknown) => void
 ): Unsubscribe {
+  const cached = readCache<CashOutSetting[]>(CACHE_KEYS.cashOutSettings);
+  if (cached && cached.length > 0) onData(cached);
   const q = query(collection(db, 'cashout_settings'), orderBy('displayOrder', 'asc'), limit(50));
   return onSnapshot(
     q,
-    (snap) => onData(snap.docs.map((d) => d.data() as CashOutSetting)),
+    (snap) => {
+      const items = snap.docs.map((d) => d.data() as CashOutSetting);
+      writeCache(CACHE_KEYS.cashOutSettings, items);
+      onData(items);
+    },
     (err) => {
       if (onError) onError(err);
       else handleFirestoreError(err, OperationType.LIST, 'cashout_settings');
@@ -104,10 +129,16 @@ export function subscribeQRCodes(
   onData: (items: StaticQRCode[]) => void,
   onError?: (err: unknown) => void
 ): Unsubscribe {
+  const cached = readCache<StaticQRCode[]>(CACHE_KEYS.qrCodes);
+  if (cached && cached.length > 0) onData(cached);
   const q = query(collection(db, 'qr_codes'), limit(50));
   return onSnapshot(
     q,
-    (snap) => onData(snap.docs.map((d) => d.data() as StaticQRCode)),
+    (snap) => {
+      const items = snap.docs.map((d) => d.data() as StaticQRCode);
+      writeCache(CACHE_KEYS.qrCodes, items);
+      onData(items);
+    },
     (err) => {
       if (onError) onError(err);
       else handleFirestoreError(err, OperationType.LIST, 'qr_codes');
@@ -119,10 +150,16 @@ export function subscribeBanners(
   onData: (items: PromotionalBanner[]) => void,
   onError?: (err: unknown) => void
 ): Unsubscribe {
+  const cached = readCache<PromotionalBanner[]>(CACHE_KEYS.banners);
+  if (cached && cached.length > 0) onData(cached);
   const q = query(collection(db, 'promotional_banners'), orderBy('order', 'asc'), limit(30));
   return onSnapshot(
     q,
-    (snap) => onData(snap.docs.map((d) => d.data() as PromotionalBanner)),
+    (snap) => {
+      const items = snap.docs.map((d) => d.data() as PromotionalBanner);
+      writeCache(CACHE_KEYS.banners, items);
+      onData(items);
+    },
     (err) => {
       if (onError) onError(err);
       else handleFirestoreError(err, OperationType.LIST, 'promotional_banners');
@@ -134,10 +171,16 @@ export function subscribeAnnouncements(
   onData: (items: Announcement[]) => void,
   onError?: (err: unknown) => void
 ): Unsubscribe {
+  const cached = readCache<Announcement[]>(CACHE_KEYS.announcements);
+  if (cached && cached.length > 0) onData(cached);
   const q = query(collection(db, 'announcements'), orderBy('order', 'asc'), limit(30));
   return onSnapshot(
     q,
-    (snap) => onData(snap.docs.map((d) => d.data() as Announcement)),
+    (snap) => {
+      const items = snap.docs.map((d) => d.data() as Announcement);
+      writeCache(CACHE_KEYS.announcements, items);
+      onData(items);
+    },
     (err) => {
       if (onError) onError(err);
       else handleFirestoreError(err, OperationType.LIST, 'announcements');
@@ -149,10 +192,16 @@ export function subscribeCustomerMessages(
   onData: (items: CustomerMessage[]) => void,
   onError?: (err: unknown) => void
 ): Unsubscribe {
+  const cached = readCache<CustomerMessage[]>(CACHE_KEYS.messages);
+  if (cached && cached.length > 0) onData(cached);
   const q = query(collection(db, 'customer_messages'), orderBy('order', 'asc'), limit(100));
   return onSnapshot(
     q,
-    (snap) => onData(snap.docs.map((d) => d.data() as CustomerMessage)),
+    (snap) => {
+      const items = snap.docs.map((d) => d.data() as CustomerMessage);
+      writeCache(CACHE_KEYS.messages, items);
+      onData(items);
+    },
     (err) => {
       if (onError) onError(err);
       else handleFirestoreError(err, OperationType.LIST, 'customer_messages');
@@ -528,6 +577,85 @@ export async function transitionTransactionStatus(params: TransitionParams): Pro
   }
 }
 
+export async function deleteTransaction(
+  transactionId: string,
+  adminUid: string,
+  adminEmail: string
+): Promise<void> {
+  try {
+    await runTransaction(db, async (tx) => {
+      const txRef = doc(db, 'transactions', transactionId);
+      const lockRef = doc(db, 'system_state', 'kiosk_lock');
+      const statusRef = doc(db, 'active_kiosk_status', 'current');
+      const logId = generateSafeId('del');
+      const logRef = doc(db, 'audit_logs', logId);
+
+      const txSnap = await tx.get(txRef);
+      if (!txSnap.exists()) {
+        throw new Error('NOT_FOUND');
+      }
+      const existingTx = txSnap.data() as TransactionRecord;
+      const lockSnap = await tx.get(lockRef);
+      const statusSnap = await tx.get(statusRef);
+      const now = serverTimestamp();
+
+      tx.delete(txRef);
+
+      if (lockSnap.exists() && lockSnap.data().activeTransactionId === transactionId) {
+        tx.set(lockRef, {
+          lockStatus: 'IDLE',
+          activeTransactionId: '',
+          lastTransactionId: String(lockSnap.data().lastTransactionId || ''),
+          updatedAt: now,
+        });
+      }
+
+      if (statusSnap.exists() && statusSnap.data().transactionId === transactionId) {
+        tx.set(statusRef, {
+          lockActive: false,
+          transactionId: '',
+          serviceCategory: '',
+          serviceTypeLabelBn: '',
+          providerId: '',
+          providerNameBn: '',
+          providerColor: '#059669',
+          maskedMobile: '',
+          amount: 0,
+          chargeRounded: 0,
+          totalPayable: 0,
+          cashPayoutAmount: 0,
+          status: 'IDLE',
+          updatedAt: now,
+        });
+      }
+
+      const displayAmount =
+        existingTx.serviceCategory === 'CASHOUT'
+          ? existingTx.cashPayoutAmount
+          : existingTx.amount;
+
+      tx.set(logRef, {
+        id: logId,
+        action: 'TRANSACTION_DELETED',
+        transactionId,
+        previousStatus: existingTx.status,
+        adminUid,
+        adminEmail: adminEmail.slice(0, 200),
+        note: `লেনদেন ডিলিট: ${existingTx.providerNameBn} (${existingTx.serviceTypeLabelBn}), ${displayAmount} টাকা`.slice(
+          0,
+          300
+        ),
+        timestamp: now,
+      });
+    });
+  } catch (error) {
+    if (error instanceof Error && error.message === 'NOT_FOUND') {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.DELETE, `transactions/${transactionId}`);
+  }
+}
+
 export async function logAdminAction(
   adminUid: string,
   adminEmail: string,
@@ -765,6 +893,9 @@ export async function saveAppSettings(
       address: (settings.address || '').trim().slice(0, 240),
       autoReturnSeconds: Math.max(3, Math.min(60, Math.round(settings.autoReturnSeconds))),
       bannerDefaultDurationSec: Math.max(2, Math.min(30, Math.round(settings.bannerDefaultDurationSec))),
+      idleAdTimeoutMinutes: Math.max(1, Math.min(60, Math.round(settings.idleAdTimeoutMinutes ?? 5))),
+      fullScreenAdEnabled: settings.fullScreenAdEnabled !== false,
+      ...(settings.kioskExitPinHash ? { kioskExitPinHash: settings.kioskExitPinHash } : {}),
       soundEnabled: Boolean(settings.soundEnabled),
       updatedAt: serverTimestamp(),
     });

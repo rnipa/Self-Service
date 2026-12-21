@@ -1,0 +1,22 @@
+{
+  "appId": "com.rubaiyapharmacy.selfservice",
+  "appName": "রুবাইয়া সেবা",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https",
+    "cleartext": false
+  },
+  "android": {
+    "allowMixedContent": false,
+    "captureInput": true,
+    "webContentsDebuggingEnabled": false,
+    "backgroundColor": "#022c22"
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchShowDuration": 0,
+      "backgroundColor": "#022c22",
+      "showSpinner": false
+    }
+  }
+}

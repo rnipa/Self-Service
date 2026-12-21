@@ -27,6 +27,9 @@
         "address": { "type": "string", "maxLength": 240 },
         "autoReturnSeconds": { "type": "number" },
         "bannerDefaultDurationSec": { "type": "number" },
+        "idleAdTimeoutMinutes": { "type": "number" },
+        "fullScreenAdEnabled": { "type": "boolean" },
+        "kioskExitPinHash": { "type": "string", "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
         "soundEnabled": { "type": "boolean" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

@@ -1,12 +1,14 @@
 import React, { useState } from 'react';
-import { Download, MonitorSmartphone, MoreVertical, Share, X } from 'lucide-react';
+import { Check, Copy, Download, MonitorSmartphone, MoreVertical, Share, X } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
+import { copyToClipboard } from '../lib/bn';
 
 export const PWAInstallButton: React.FC<{ variant?: 'light' | 'dark' }> = ({
   variant = 'light',
 }) => {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showGuide, setShowGuide] = useState(false);
+  const [copied, setCopied] = useState(false);
 
   if (isInstalled) return null;
 
@@ -20,7 +22,16 @@ export const PWAInstallButton: React.FC<{ variant?: 'light' | 'dark' }> = ({
       await install();
       return;
     }
+    setCopied(false);
     setShowGuide(true);
+  };
+
+  const handleCopyLink = async () => {
+    const ok = await copyToClipboard(window.location.href);
+    if (ok) {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    }
   };
 
   return (
@@ -70,7 +81,7 @@ export const PWAInstallButton: React.FC<{ variant?: 'light' | 'dark' }> = ({
               <div className="space-y-3 text-sm text-slate-700 leading-relaxed">
                 <ol className="space-y-2.5 list-decimal list-inside">
                   <li>
-                    অ্যাপটির লাইভ HTTPS লিংক সরাসরি <strong>Google Chrome</strong>-এ খুলুন (প্রিভিউ ফ্রেমের বাইরে)।
+                    নিচের বাটন থেকে লিংক কপি করে সরাসরি <strong>Google Chrome</strong>-এর নতুন ট্যাবে খুলুন (প্রিভিউ বা ইন-অ্যাপ ব্রাউজারের বাইরে)।
                   </li>
                   <li>
                     উপরের ডানদিকে <MoreVertical className="inline w-4 h-4 text-emerald-700" /> মেনুতে ট্যাপ করুন (অথবা কম্পিউটারে অ্যাড্রেস বারের ইনস্টল আইকন)।
@@ -79,8 +90,25 @@ export const PWAInstallButton: React.FC<{ variant?: 'light' | 'dark' }> = ({
                     <strong>Install app</strong> অথবা <strong>Add to Home screen</strong> নির্বাচন করে নিশ্চিত করুন।
                   </li>
                 </ol>
-                <p className="text-xs text-emerald-900 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2">
-                  ইনস্টল হলে অ্যাপটি পূর্ণ স্ক্রিনে (Standalone) চালু হবে এবং দ্রুত লোড হবে।
+                <button
+                  type="button"
+                  onClick={() => void handleCopyLink()}
+                  className="w-full flex items-center justify-center gap-2 rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 py-2.5 text-xs font-bold text-emerald-900 transition-colors"
+                >
+                  {copied ? (
+                    <>
+                      <Check className="w-4 h-4" />
+                      লিংক কপি হয়েছে!
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-4 h-4" />
+                      লাইভ লিংক কপি করুন
+                    </>
+                  )}
+                </button>
+                <p className="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+                  অস্থায়ী প্রিভিউ লিংকে লগইন প্রোটেকশনের কারণে Chrome-এ &quot;This app cannot be installed&quot; দেখাতে পারে। GitHub Pages / Vercel / Netlify-এ পাবলিক HTTPS লিংকে লাইভ করলে কোনো এরর ছাড়াই ফুল-স্ক্রিন (এড্রেস বার ছাড়া) অ্যাপ হিসেবে ইনস্টল হবে।
                 </p>
               </div>
             )}

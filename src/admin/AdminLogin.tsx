@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { AlertCircle, Loader2, LogIn, ShieldCheck } from 'lucide-react';
+import { AlertCircle, ArrowLeft, Loader2, LogIn, ShieldCheck } from 'lucide-react';
 import { signInWithPopup } from 'firebase/auth';
 import { BRAND_ASSETS, DEFAULT_APP_NAME, DEFAULT_BUSINESS_NAME } from '../lib/constants';
 import { auth, getFriendlyBnError, googleProvider } from '../lib/firebase';
@@ -7,14 +7,19 @@ import { auth, getFriendlyBnError, googleProvider } from '../lib/firebase';
 interface AdminLoginProps {
   unauthorizedEmail?: string | null;
   onSignOut?: () => void;
+  onBackToModeSelect?: () => void;
 }
 
 export const AdminLogin: React.FC<AdminLoginProps> = ({
   unauthorizedEmail,
   onSignOut,
+  onBackToModeSelect,
 }) => {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const isNativeApk =
+    typeof window !== 'undefined' &&
+    Boolean((window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.());
 
   const handleGoogleSignIn = async () => {
     setError('');
@@ -22,7 +27,13 @@ export const AdminLogin: React.FC<AdminLoginProps> = ({
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
-      setError(getFriendlyBnError(err));
+      if (isNativeApk) {
+        setError(
+          'Android APK-এর ভেতরে Google লগইন ব্লক হয়েছে। অ্যাডমিন প্যানেলটি আপনার ফোনের Chrome ব্রাউজার থেকে ওপেন করে লগইন করুন—কাস্টমার ডিসপ্লে APK-তে সরাসরি চলবে।'
+        );
+      } else {
+        setError(getFriendlyBnError(err));
+      }
     } finally {
       setBusy(false);
     }
@@ -152,6 +163,17 @@ export const AdminLogin: React.FC<AdminLoginProps> = ({
           <p className="text-xs text-slate-500 text-center leading-relaxed">
             কাস্টমার ডিসপ্লে ও অ্যাডমিন প্যানেল সম্পূর্ণ আলাদাভাবে পরিচালিত হয়। নিরাপত্তার স্বার্থে কাজ শেষে অবশ্যই লগআউট করুন।
           </p>
+
+          {onBackToModeSelect && (
+            <button
+              type="button"
+              onClick={onBackToModeSelect}
+              className="w-full h-10 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold flex items-center justify-center gap-1.5 transition-colors"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              মোড নির্বাচনে ফিরুন (কাস্টমার / অ্যাডমিন)
+            </button>
+          )}
         </div>
       </div>
     </div>

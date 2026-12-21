@@ -1,0 +1,328 @@
+{
+  "entities": {
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorized Rubaiya Pharmacy admin user record.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["OWNER", "ADMIN", "OPERATOR"] },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "active", "createdAt", "updatedAt"]
+    },
+    "AppSettings": {
+      "title": "AppSettings",
+      "description": "Publicly readable non-sensitive kiosk display configuration and pharmacy identity.",
+      "type": "object",
+      "properties": {
+        "businessName": { "type": "string", "maxLength": 120 },
+        "appName": { "type": "string", "maxLength": 120 },
+        "tagline": { "type": "string", "maxLength": 200 },
+        "contactPhone": { "type": "string", "maxLength": 30 },
+        "address": { "type": "string", "maxLength": 240 },
+        "autoReturnSeconds": { "type": "number" },
+        "bannerDefaultDurationSec": { "type": "number" },
+        "soundEnabled": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessName", "appName", "autoReturnSeconds", "bannerDefaultDurationSec", "soundEnabled", "updatedAt"]
+    },
+    "ServiceType": {
+      "title": "ServiceType",
+      "description": "Configurable transaction operation type (Send Money, Mobile Recharge, Cash Out, or future custom types).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "nameBn": { "type": "string", "maxLength": 80 },
+        "category": { "type": "string", "enum": ["MFS", "RECHARGE", "CASHOUT", "OTHER"] },
+        "descriptionBn": { "type": "string", "maxLength": 240 },
+        "active": { "type": "boolean" },
+        "order": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "nameBn", "category", "active", "order", "updatedAt"]
+    },
+    "ServiceProvider": {
+      "title": "ServiceProvider",
+      "description": "Dynamic service provider configured by Admin (e.g. bKash, Nagad, Rocket, GP, Robi, Airtel, Banglalink).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "nameBn": { "type": "string", "maxLength": 80 },
+        "category": { "type": "string", "enum": ["MFS", "RECHARGE", "OTHER"] },
+        "serviceTypeId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "serviceTypeLabelBn": { "type": "string", "maxLength": 80 },
+        "brandColor": { "type": "string", "maxLength": 20 },
+        "logoKey": { "type": "string", "maxLength": 64 },
+        "logoUrl": { "type": "string", "maxLength": 200000 },
+        "minAmount": { "type": "number" },
+        "maxAmount": { "type": "number" },
+        "displayOrder": { "type": "number" },
+        "active": { "type": "boolean" },
+        "instructionsBn": { "type": "string", "maxLength": 300 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "nameBn", "category", "serviceTypeId", "serviceTypeLabelBn", "brandColor", "minAmount", "maxAmount", "displayOrder", "active", "updatedAt"]
+    },
+    "CashOutSetting": {
+      "title": "CashOutSetting",
+      "description": "Independent Cash Out pricing and rounding configuration per MFS provider.",
+      "type": "object",
+      "properties": {
+        "providerId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "providerNameBn": { "type": "string", "maxLength": 80 },
+        "brandColor": { "type": "string", "maxLength": 20 },
+        "enabled": { "type": "boolean" },
+        "chargePerThousand": { "type": "number" },
+        "roundingMethod": { "type": "string", "enum": ["ROUND", "CEIL", "FLOOR"] },
+        "minAmount": { "type": "number" },
+        "maxAmount": { "type": "number" },
+        "instructionsBn": { "type": "string", "maxLength": 400 },
+        "displayOrder": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["providerId", "providerNameBn", "brandColor", "enabled", "chargePerThousand", "roundingMethod", "minAmount", "maxAmount", "displayOrder", "updatedAt"]
+    },
+    "StaticQRCode": {
+      "title": "StaticQRCode",
+      "description": "Static Cash Out payment QR code managed by Admin per provider.",
+      "type": "object",
+      "properties": {
+        "providerId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "providerNameBn": { "type": "string", "maxLength": 80 },
+        "accountName": { "type": "string", "maxLength": 120 },
+        "accountNumber": { "type": "string", "maxLength": 30 },
+        "qrImageUrl": { "type": "string", "maxLength": 400000 },
+        "instructionsBn": { "type": "string", "maxLength": 400 },
+        "compatibilityNoteBn": { "type": "string", "maxLength": 300 },
+        "active": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["providerId", "providerNameBn", "accountName", "active", "updatedAt"]
+    },
+    "PromotionalBanner": {
+      "title": "PromotionalBanner",
+      "description": "Automatic promotional banner slide displayed on the Customer Kiosk Display.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "titleBn": { "type": "string", "maxLength": 120 },
+        "subtitleBn": { "type": "string", "maxLength": 240 },
+        "imageUrl": { "type": "string", "maxLength": 400000 },
+        "durationSec": { "type": "number" },
+        "order": { "type": "number" },
+        "active": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "titleBn", "subtitleBn", "durationSec", "order", "active", "updatedAt"]
+    },
+    "Announcement": {
+      "title": "Announcement",
+      "description": "Running Bengali marquee announcement shown at the bottom of the Customer Display.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "textBn": { "type": "string", "maxLength": 350 },
+        "order": { "type": "number" },
+        "active": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "textBn", "order", "active", "updatedAt"]
+    },
+    "CustomerMessage": {
+      "title": "CustomerMessage",
+      "description": "Configurable Bengali processing, success, and rotating thank-you messages.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["PROCESSING", "SUCCESS", "THANK_YOU"] },
+        "textBn": { "type": "string", "maxLength": 260 },
+        "order": { "type": "number" },
+        "active": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "type", "textBn", "order", "active", "updatedAt"]
+    },
+    "Transaction": {
+      "title": "Transaction",
+      "description": "Complete financial transaction record readable only by authorized Admins.",
+      "type": "object",
+      "properties": {
+        "transactionId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "serviceCategory": { "type": "string", "enum": ["MFS", "RECHARGE", "CASHOUT", "OTHER"] },
+        "serviceTypeId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "serviceTypeLabelBn": { "type": "string", "maxLength": 80 },
+        "providerId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "providerNameBn": { "type": "string", "maxLength": 80 },
+        "providerColor": { "type": "string", "maxLength": 20 },
+        "mobileNumber": { "type": "string", "pattern": "^01[3-9][0-9]{8}$", "maxLength": 11 },
+        "amount": { "type": "number" },
+        "chargeOriginal": { "type": "number" },
+        "chargeRounded": { "type": "number" },
+        "chargePerThousandSnapshot": { "type": "number" },
+        "roundingMethodSnapshot": { "type": "string", "enum": ["NONE", "ROUND", "CEIL", "FLOOR"] },
+        "totalPayable": { "type": "number" },
+        "cashPayoutAmount": { "type": "number" },
+        "status": { "type": "string", "enum": ["PENDING", "CASH_RECEIVED", "PROCESSING", "SUCCESS", "REJECTED", "FAILED", "CANCELLED"] },
+        "cashDeliveryConfirmed": { "type": "boolean" },
+        "paymentVerifiedManually": { "type": "boolean" },
+        "externalRef": { "type": "string", "maxLength": 100 },
+        "rejectReason": { "type": "string", "maxLength": 240 },
+        "adminUid": { "type": "string", "maxLength": 128 },
+        "adminEmail": { "type": "string", "maxLength": 200 },
+        "customerSessionToken": { "type": "string", "maxLength": 100 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "completedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "transactionId",
+        "serviceCategory",
+        "serviceTypeId",
+        "serviceTypeLabelBn",
+        "providerId",
+        "providerNameBn",
+        "providerColor",
+        "mobileNumber",
+        "amount",
+        "chargeOriginal",
+        "chargeRounded",
+        "chargePerThousandSnapshot",
+        "roundingMethodSnapshot",
+        "totalPayable",
+        "cashPayoutAmount",
+        "status",
+        "cashDeliveryConfirmed",
+        "paymentVerifiedManually",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "KioskLockState": {
+      "title": "KioskLockState",
+      "description": "Atomic server-side lock document enforcing one active customer transaction at a time.",
+      "type": "object",
+      "properties": {
+        "lockStatus": { "type": "string", "enum": ["IDLE", "LOCKED"] },
+        "activeTransactionId": { "type": "string", "maxLength": 64 },
+        "lastTransactionId": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["lockStatus", "activeTransactionId", "lastTransactionId", "updatedAt"]
+    },
+    "ActiveKioskStatus": {
+      "title": "ActiveKioskStatus",
+      "description": "Minimal non-PII public display status mirrored for real-time Customer Kiosk Display updates.",
+      "type": "object",
+      "properties": {
+        "lockActive": { "type": "boolean" },
+        "transactionId": { "type": "string", "maxLength": 64 },
+        "serviceCategory": { "type": "string", "enum": ["MFS", "RECHARGE", "CASHOUT", "OTHER", ""] },
+        "serviceTypeLabelBn": { "type": "string", "maxLength": 80 },
+        "providerId": { "type": "string", "maxLength": 64 },
+        "providerNameBn": { "type": "string", "maxLength": 80 },
+        "providerColor": { "type": "string", "maxLength": 20 },
+        "maskedMobile": { "type": "string", "maxLength": 20 },
+        "amount": { "type": "number" },
+        "chargeRounded": { "type": "number" },
+        "totalPayable": { "type": "number" },
+        "cashPayoutAmount": { "type": "number" },
+        "status": { "type": "string", "enum": ["IDLE", "PENDING", "CASH_RECEIVED", "PROCESSING", "SUCCESS", "REJECTED", "FAILED", "CANCELLED"] },
+        "rejectReason": { "type": "string", "maxLength": 240 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "lockActive",
+        "transactionId",
+        "serviceCategory",
+        "serviceTypeLabelBn",
+        "providerId",
+        "providerNameBn",
+        "providerColor",
+        "maskedMobile",
+        "amount",
+        "chargeRounded",
+        "totalPayable",
+        "cashPayoutAmount",
+        "status",
+        "updatedAt"
+      ]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable audit trail for every admin status change, approval, and configuration mutation.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "action": { "type": "string", "maxLength": 80 },
+        "transactionId": { "type": "string", "maxLength": 64 },
+        "previousStatus": { "type": "string", "maxLength": 40 },
+        "newStatus": { "type": "string", "maxLength": 40 },
+        "adminUid": { "type": "string", "maxLength": 128 },
+        "adminEmail": { "type": "string", "maxLength": 200 },
+        "note": { "type": "string", "maxLength": 300 },
+        "timestamp": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "action", "adminUid", "adminEmail", "timestamp"]
+    }
+  },
+  "firestore": {
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Authorized admin accounts."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/AppSettings" },
+      "description": "Pharmacy & kiosk public display settings."
+    },
+    "/service_types/{typeId}": {
+      "schema": { "$ref": "#/entities/ServiceType" },
+      "description": "Configurable service operation types."
+    },
+    "/services/{serviceId}": {
+      "schema": { "$ref": "#/entities/ServiceProvider" },
+      "description": "Dynamic MFS and Mobile Recharge service providers."
+    },
+    "/cashout_settings/{providerId}": {
+      "schema": { "$ref": "#/entities/CashOutSetting" },
+      "description": "Independent Cash Out pricing and rounding configuration per provider."
+    },
+    "/qr_codes/{qrId}": {
+      "schema": { "$ref": "#/entities/StaticQRCode" },
+      "description": "Static Cash Out QR codes per MFS provider."
+    },
+    "/promotional_banners/{bannerId}": {
+      "schema": { "$ref": "#/entities/PromotionalBanner" },
+      "description": "Promotional banner slider content."
+    },
+    "/announcements/{announcementId}": {
+      "schema": { "$ref": "#/entities/Announcement" },
+      "description": "Running Bengali announcements shown on the kiosk display."
+    },
+    "/customer_messages/{messageId}": {
+      "schema": { "$ref": "#/entities/CustomerMessage" },
+      "description": "Processing, success, and rotating thank-you messages."
+    },
+    "/transactions/{txId}": {
+      "schema": { "$ref": "#/entities/Transaction" },
+      "description": "Private transaction records readable only by Admins; created atomically with kiosk lock."
+    },
+    "/system_state/{stateId}": {
+      "schema": { "$ref": "#/entities/KioskLockState" },
+      "description": "Single-active-request atomic lock state."
+    },
+    "/active_kiosk_status/{statusId}": {
+      "schema": { "$ref": "#/entities/ActiveKioskStatus" },
+      "description": "Minimal non-PII public active transaction status for the Customer Kiosk Display."
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable admin audit log records."
+    }
+  }
+}

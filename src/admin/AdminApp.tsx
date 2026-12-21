@@ -1,0 +1,491 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
+import { doc, getDoc } from 'firebase/firestore';
+import {
+  Banknote,
+  BarChart3,
+  BellRing,
+  Image as ImageIcon,
+  Layers,
+  LayoutDashboard,
+  ListChecks,
+  LogOut,
+  Megaphone,
+  Menu,
+  QrCode,
+  Settings,
+  UserCircle2,
+  X,
+} from 'lucide-react';
+import { OfflineBanner } from '../components/OfflineBanner';
+import { Toast, type ToastMessage } from '../components/Toast';
+import { playNotificationChime, toBnDigits } from '../lib/bn';
+import {
+  BOOTSTRAPPED_ADMIN_EMAIL,
+  BRAND_ASSETS,
+  DEFAULT_APP_NAME,
+  DEFAULT_BUSINESS_NAME,
+  TERMINAL_STATUSES,
+} from '../lib/constants';
+import {
+  ensureAdminProfile,
+  subscribeAdmins,
+  subscribeAnnouncements,
+  subscribeAppSettings,
+  subscribeAuditLogs,
+  subscribeBanners,
+  subscribeCashOutSettings,
+  subscribeCustomerMessages,
+  subscribeQRCodes,
+  subscribeServices,
+  subscribeServiceTypes,
+  subscribeTransactions,
+} from '../lib/db';
+import { auth, db } from '../lib/firebase';
+import type {
+  AdminUser,
+  Announcement,
+  AppSettings,
+  AuditLogEntry,
+  CashOutSetting,
+  CustomerMessage,
+  PromotionalBanner,
+  ServiceProvider,
+  ServiceType,
+  StaticQRCode,
+  TransactionRecord,
+} from '../lib/types';
+import { AdminLogin } from './AdminLogin';
+import { TransactionActionModal } from './TransactionActionModal';
+import { AnnouncementsView } from './views/AnnouncementsView';
+import { CashOutSettingsView } from './views/CashOutSettingsView';
+import { DashboardView } from './views/DashboardView';
+import { ProfileView } from './views/ProfileView';
+import { PromotionsView } from './views/PromotionsView';
+import { QRManagementView } from './views/QRManagementView';
+import { ReportsView } from './views/ReportsView';
+import { RequestsView } from './views/RequestsView';
+import { ServicesView } from './views/ServicesView';
+import { SettingsView } from './views/SettingsView';
+import { TransactionsView } from './views/TransactionsView';
+
+interface AdminAppProps {
+  pathname: string;
+  navigate: (to: string, replace?: boolean) => void;
+}
+
+const NAV_ITEMS = [
+  { path: '/admin/dashboard', label: 'ড্যাশবোর্ড', icon: LayoutDashboard },
+  { path: '/admin/requests', label: 'নতুন রিকোয়েস্ট', icon: BellRing },
+  { path: '/admin/transactions', label: 'সকল লেনদেন', icon: ListChecks },
+  { path: '/admin/services', label: 'সার্ভিস ম্যানেজমেন্ট', icon: Layers },
+  { path: '/admin/cashout-settings', label: 'Cash Out সেটিংস', icon: Banknote },
+  { path: '/admin/qr-management', label: 'QR কোড ব্যবস্থাপনা', icon: QrCode },
+  { path: '/admin/promotions', label: 'অফার ও ব্যানার', icon: ImageIcon },
+  { path: '/admin/announcements', label: 'ঘোষণা ব্যবস্থাপনা', icon: Megaphone },
+  { path: '/admin/reports', label: 'রিপোর্ট', icon: BarChart3 },
+  { path: '/admin/settings', label: 'সেটিংস', icon: Settings },
+  { path: '/admin/profile', label: 'অ্যাডমিন প্রোফাইল', icon: UserCircle2 },
+];
+
+export const AdminApp: React.FC<AdminAppProps> = ({ pathname, navigate }) => {
+  const [authReady, setAuthReady] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
+  const [isAuthorized, setIsAuthorized] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+
+  const [settings, setSettings] = useState<AppSettings | null>(null);
+  const [services, setServices] = useState<ServiceProvider[]>([]);
+  const [serviceTypes, setServiceTypes] = useState<ServiceType[]>([]);
+  const [cashOutSettings, setCashOutSettings] = useState<CashOutSetting[]>([]);
+  const [qrCodes, setQrCodes] = useState<StaticQRCode[]>([]);
+  const [banners, setBanners] = useState<PromotionalBanner[]>([]);
+  const [announcements, setAnnouncements] = useState<Announcement[]>([]);
+  const [messages, setMessages] = useState<CustomerMessage[]>([]);
+  const [transactions, setTransactions] = useState<TransactionRecord[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
+  const [admins, setAdmins] = useState<AdminUser[]>([]);
+
+  const [selectedTx, setSelectedTx] = useState<TransactionRecord | null>(null);
+  const [toast, setToast] = useState<ToastMessage | null>(null);
+  const knownPendingIds = useRef<Set<string>>(new Set());
+  const firstSnapshotDone = useRef(false);
+  const soundEnabledRef = useRef(true);
+  soundEnabledRef.current = settings?.soundEnabled !== false;
+
+  const showToast = (text: string, tone: 'success' | 'error' = 'success') => {
+    const id = Date.now();
+    setToast({ id, text, tone });
+    window.setTimeout(() => {
+      setToast((prev) => (prev?.id === id ? null : prev));
+    }, 3200);
+  };
+
+  // Auth & Role Verification Gate
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, async (u) => {
+      setUser(u);
+      if (!u || !u.emailVerified) {
+        setIsAuthorized(false);
+        setAuthReady(true);
+        return;
+      }
+
+      if (u.email === BOOTSTRAPPED_ADMIN_EMAIL) {
+        setIsAuthorized(true);
+        await ensureAdminProfile(u.uid, u.email, u.displayName || 'মালিক', 'OWNER');
+        setAuthReady(true);
+        return;
+      }
+
+      try {
+        const snap = await getDoc(doc(db, 'admins', u.uid));
+        setIsAuthorized(snap.exists() && snap.data().active !== false);
+      } catch {
+        setIsAuthorized(false);
+      } finally {
+        setAuthReady(true);
+      }
+    });
+    return () => unsub();
+  }, []);
+
+  // Redirect authenticated admin away from /admin or /admin/login to /admin/dashboard
+  useEffect(() => {
+    if (!authReady) return;
+    if (isAuthorized && (pathname === '/admin' || pathname === '/admin/' || pathname === '/admin/login')) {
+      navigate('/admin/dashboard', true);
+    } else if (!isAuthorized && pathname !== '/admin/login') {
+      navigate('/admin/login', true);
+    }
+  }, [authReady, isAuthorized, pathname, navigate]);
+
+  // Real-time Firestore listeners (only after auth & role confirmed!)
+  useEffect(() => {
+    if (!authReady || !isAuthorized || !user) return;
+    const unsubs = [
+      subscribeAppSettings(setSettings),
+      subscribeServices(setServices),
+      subscribeServiceTypes(setServiceTypes),
+      subscribeCashOutSettings(setCashOutSettings),
+      subscribeQRCodes(setQrCodes),
+      subscribeBanners(setBanners),
+      subscribeAnnouncements(setAnnouncements),
+      subscribeCustomerMessages(setMessages),
+      subscribeAuditLogs(setAuditLogs),
+      subscribeAdmins(setAdmins),
+      subscribeTransactions((items) => {
+        setTransactions(items);
+        // Deduplicated real-time new request sound + toast notification
+        const pendingItems = items.filter(
+          (tx) => !(TERMINAL_STATUSES as readonly string[]).includes(tx.status)
+        );
+        if (!firstSnapshotDone.current) {
+          knownPendingIds.current = new Set(pendingItems.map((tx) => tx.transactionId));
+          firstSnapshotDone.current = true;
+          return;
+        }
+        const newlyArrived = pendingItems.filter(
+          (tx) => !knownPendingIds.current.has(tx.transactionId)
+        );
+        if (newlyArrived.length > 0) {
+          newlyArrived.forEach((tx) => knownPendingIds.current.add(tx.transactionId));
+          const latest = newlyArrived[0];
+          if (soundEnabledRef.current) {
+            playNotificationChime();
+          }
+          showToast(
+            `নতুন ${latest.serviceTypeLabelBn} অনুরোধ: ${latest.providerNameBn}`
+          );
+        }
+      }),
+    ];
+    return () => unsubs.forEach((u) => u());
+  }, [authReady, isAuthorized, user]);
+
+  const pendingCount = useMemo(
+    () =>
+      transactions.filter(
+        (tx) => !(TERMINAL_STATUSES as readonly string[]).includes(tx.status)
+      ).length,
+    [transactions]
+  );
+
+  const handleSignOut = async () => {
+    await signOut(auth);
+    firstSnapshotDone.current = false;
+    knownPendingIds.current.clear();
+    navigate('/admin/login', true);
+  };
+
+  if (!authReady) {
+    return (
+      <div className="min-h-screen bg-[#f3f7f4] flex items-center justify-center">
+        <div className="text-center space-y-3">
+          <div className="w-10 h-10 border-4 border-emerald-200 border-t-emerald-700 rounded-full animate-spin mx-auto" />
+          <p className="text-sm font-semibold text-emerald-900">অ্যাডমিন প্যানেল লোড হচ্ছে...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!user || !isAuthorized) {
+    return (
+      <>
+        <AdminLogin
+          unauthorizedEmail={user && !isAuthorized ? user.email : null}
+          onSignOut={user ? () => void handleSignOut() : undefined}
+        />
+        <OfflineBanner />
+      </>
+    );
+  }
+
+  const adminUid = user.uid;
+  const adminEmail = user.email || '';
+
+  const renderPage = () => {
+    switch (pathname) {
+      case '/admin/requests':
+        return (
+          <RequestsView
+            transactions={transactions}
+            onSelectTx={setSelectedTx}
+            onToast={showToast}
+          />
+        );
+      case '/admin/transactions':
+        return (
+          <TransactionsView
+            transactions={transactions}
+            services={services}
+            onSelectTx={setSelectedTx}
+            onToast={showToast}
+          />
+        );
+      case '/admin/services':
+        return (
+          <ServicesView
+            services={services}
+            serviceTypes={serviceTypes}
+            adminUid={adminUid}
+            adminEmail={adminEmail}
+            onToast={showToast}
+          />
+        );
+      case '/admin/cashout-settings':
+        return (
+          <CashOutSettingsView
+            settings={cashOutSettings}
+            adminUid={adminUid}
+            adminEmail={adminEmail}
+            onToast={showToast}
+          />
+        );
+      case '/admin/qr-management':
+        return (
+          <QRManagementView
+            qrCodes={qrCodes}
+            adminUid={adminUid}
+            adminEmail={adminEmail}
+            onToast={showToast}
+          />
+        );
+      case '/admin/promotions':
+        return (
+          <PromotionsView
+            banners={banners}
+            adminUid={adminUid}
+            adminEmail={adminEmail}
+            onToast={showToast}
+          />
+        );
+      case '/admin/announcements':
+        return (
+          <AnnouncementsView
+            announcements={announcements}
+            messages={messages}
+            adminUid={adminUid}
+            adminEmail={adminEmail}
+            onToast={showToast}
+          />
+        );
+      case '/admin/reports':
+        return <ReportsView transactions={transactions} onToast={showToast} />;
+      case '/admin/settings':
+        return (
+          <SettingsView
+            settings={settings}
+            auditLogs={auditLogs}
+            adminUid={adminUid}
+            adminEmail={adminEmail}
+            onToast={showToast}
+          />
+        );
+      case '/admin/profile':
+        return (
+          <ProfileView
+            userEmail={adminEmail}
+            displayName={user.displayName || 'মালিক'}
+            admins={admins}
+            onSignOut={() => void handleSignOut()}
+          />
+        );
+      default:
+        return (
+          <DashboardView
+            transactions={transactions}
+            hasServices={services.length > 0}
+            adminUid={adminUid}
+            adminEmail={adminEmail}
+            onSelectTx={setSelectedTx}
+            onNavigate={(p) => navigate(p)}
+            onToast={showToast}
+          />
+        );
+    }
+  };
+
+  const activeNav = NAV_ITEMS.find((n) => n.path === pathname) || NAV_ITEMS[0];
+
+  return (
+    <div className="min-h-screen bg-[#f3f7f4] flex text-[#0f1f18]">
+      {/* Mobile Sidebar Backdrop */}
+      {sidebarOpen && (
+        <div
+          className="fixed inset-0 z-40 bg-slate-950/50 lg:hidden"
+          onClick={() => setSidebarOpen(false)}
+        />
+      )}
+
+      {/* Bengali Admin Sidebar */}
+      <aside
+        className={`fixed lg:sticky top-0 left-0 z-50 h-screen w-[270px] bg-[#022c22] text-emerald-50 flex flex-col shrink-0 transition-transform duration-200 no-print ${
+          sidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
+        }`}
+      >
+        <div className="px-5 h-16 flex items-center justify-between border-b border-white/10 shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <img
+              src={BRAND_ASSETS.logo}
+              alt={DEFAULT_BUSINESS_NAME}
+              referrerPolicy="no-referrer"
+              className="w-9 h-9 rounded-xl object-cover shrink-0"
+            />
+            <div className="min-w-0">
+              <p className="text-sm font-extrabold text-white truncate">
+                {settings?.businessName || DEFAULT_BUSINESS_NAME}
+              </p>
+              <p className="text-[11px] text-emerald-200 truncate">অ্যাডমিন প্যানেল</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSidebarOpen(false)}
+            className="lg:hidden p-1.5 rounded-lg hover:bg-white/10"
+            aria-label="মেনু বন্ধ করুন"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1">
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const active = pathname === item.path;
+            return (
+              <button
+                key={item.path}
+                type="button"
+                onClick={() => {
+                  navigate(item.path);
+                  setSidebarOpen(false);
+                }}
+                className={`w-full flex items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition-colors whitespace-nowrap ${
+                  active
+                    ? 'bg-emerald-600 text-white shadow-xs'
+                    : 'text-emerald-100/85 hover:bg-white/10 hover:text-white'
+                }`}
+              >
+                <span className="flex items-center gap-2.5 truncate">
+                  <Icon className="w-4 h-4 shrink-0" />
+                  <span className="truncate">{item.label}</span>
+                </span>
+                {item.path === '/admin/requests' && pendingCount > 0 && (
+                  <span className="text-xs font-extrabold px-2 py-0.5 rounded-md bg-amber-400 text-emerald-950 tabular-nums">
+                    {toBnDigits(pendingCount)}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="p-3 border-t border-white/10 shrink-0">
+          <button
+            type="button"
+            onClick={() => void handleSignOut()}
+            className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-white/10 hover:bg-rose-600/80 text-white text-xs font-bold transition-colors"
+          >
+            <LogOut className="w-4 h-4" />
+            লগআউট
+          </button>
+        </div>
+      </aside>
+
+      {/* Main Admin Content */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200 h-16 px-4 sm:px-6 flex items-center justify-between gap-4 no-print">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setSidebarOpen(true)}
+              aria-label="মেনু খুলুন"
+              className="lg:hidden p-2 rounded-xl hover:bg-slate-100 text-slate-700"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+            <div className="min-w-0">
+              <h1 className="text-base sm:text-lg font-extrabold text-[#0f1f18] truncate">
+                {activeNav.label}
+              </h1>
+              <p className="text-xs text-slate-500 hidden sm:block truncate">
+                {settings?.appName || DEFAULT_APP_NAME} · মালিকানাধীন ব্যবস্থাপনা প্যানেল
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => navigate('/admin/requests')}
+            className={`h-10 px-3.5 rounded-xl text-xs font-bold flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors ${
+              pendingCount > 0
+                ? 'bg-amber-100 text-amber-950 border border-amber-300'
+                : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+            }`}
+          >
+            <BellRing className="w-4 h-4" />
+            অপেক্ষমাণ: <span className="tabular-nums">{toBnDigits(pendingCount)}</span>
+          </button>
+        </header>
+
+        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
+          {renderPage()}
+        </main>
+      </div>
+
+      {selectedTx && (
+        <TransactionActionModal
+          tx={selectedTx}
+          adminUid={adminUid}
+          adminEmail={adminEmail}
+          onClose={() => setSelectedTx(null)}
+          onToast={showToast}
+        />
+      )}
+
+      <Toast toast={toast} />
+      <OfflineBanner />
+    </div>
+  );
+};

@@ -1,0 +1,555 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------------------------------------------------------
+    // Global Hardened Helper Primitives
+    // ---------------------------------------------------------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedEmail() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedEmail() && request.auth.token.email == 'rasidulhasanifty@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerifiedEmail() && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isOptionalString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isValidWholeTaka(val) {
+      return (val is int || val is float) && val >= 0 && val == math.floor(val);
+    }
+
+    function isValidSafeUrl(val, maxLen) {
+      return val is string && val.size() <= maxLen && (
+        val == '' ||
+        val.matches('^https://.*') ||
+        val.matches('^/src/assets/images/.*') ||
+        val.matches('^data:image/(png|jpeg|jpg|webp|svg\\+xml);base64,.*')
+      );
+    }
+
+    // ---------------------------------------------------------
+    // Entity Validation Blueprints
+    // ---------------------------------------------------------
+    function isValidAdminUser(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'active', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'active', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() <= 200 && data.email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$')
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.role in ['OWNER', 'ADMIN', 'OPERATOR']
+        && data.active is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAppSettings(data) {
+      return data.keys().hasAll(['businessName', 'appName', 'autoReturnSeconds', 'bannerDefaultDurationSec', 'soundEnabled', 'updatedAt'])
+        && data.keys().hasOnly(['businessName', 'appName', 'tagline', 'contactPhone', 'address', 'autoReturnSeconds', 'bannerDefaultDurationSec', 'soundEnabled', 'updatedAt'])
+        && data.businessName is string && data.businessName.size() >= 1 && data.businessName.size() <= 120
+        && data.appName is string && data.appName.size() >= 1 && data.appName.size() <= 120
+        && isOptionalString(data, 'tagline', 200)
+        && isOptionalString(data, 'contactPhone', 30)
+        && isOptionalString(data, 'address', 240)
+        && data.autoReturnSeconds is number && data.autoReturnSeconds >= 3 && data.autoReturnSeconds <= 60
+        && data.bannerDefaultDurationSec is number && data.bannerDefaultDurationSec >= 2 && data.bannerDefaultDurationSec <= 30
+        && data.soundEnabled is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidServiceType(data) {
+      return data.keys().hasAll(['id', 'nameBn', 'category', 'active', 'order', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'nameBn', 'category', 'descriptionBn', 'active', 'order', 'updatedAt'])
+        && isValidId(data.id)
+        && data.nameBn is string && data.nameBn.size() >= 1 && data.nameBn.size() <= 80
+        && data.category in ['MFS', 'RECHARGE', 'CASHOUT', 'OTHER']
+        && isOptionalString(data, 'descriptionBn', 240)
+        && data.active is bool
+        && data.order is number && data.order >= 0 && data.order <= 9999
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidServiceProvider(data) {
+      return data.keys().hasAll(['id', 'nameBn', 'category', 'serviceTypeId', 'serviceTypeLabelBn', 'brandColor', 'minAmount', 'maxAmount', 'displayOrder', 'active', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'nameBn', 'category', 'serviceTypeId', 'serviceTypeLabelBn', 'brandColor', 'logoKey', 'logoUrl', 'minAmount', 'maxAmount', 'displayOrder', 'active', 'instructionsBn', 'updatedAt'])
+        && isValidId(data.id)
+        && data.nameBn is string && data.nameBn.size() >= 1 && data.nameBn.size() <= 80
+        && data.category in ['MFS', 'RECHARGE', 'OTHER']
+        && isValidId(data.serviceTypeId)
+        && data.serviceTypeLabelBn is string && data.serviceTypeLabelBn.size() >= 1 && data.serviceTypeLabelBn.size() <= 80
+        && data.brandColor is string && data.brandColor.size() <= 20 && data.brandColor.matches('^#[0-9a-fA-F]{3,8}$')
+        && isOptionalString(data, 'logoKey', 64)
+        && (!('logoUrl' in data) || isValidSafeUrl(data.logoUrl, 200000))
+        && isValidWholeTaka(data.minAmount) && data.minAmount >= 1
+        && isValidWholeTaka(data.maxAmount) && data.maxAmount >= data.minAmount && data.maxAmount <= 1000000
+        && data.displayOrder is number && data.displayOrder >= 0 && data.displayOrder <= 9999
+        && data.active is bool
+        && isOptionalString(data, 'instructionsBn', 300)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCashOutSetting(data) {
+      return data.keys().hasAll(['providerId', 'providerNameBn', 'brandColor', 'enabled', 'chargePerThousand', 'roundingMethod', 'minAmount', 'maxAmount', 'displayOrder', 'updatedAt'])
+        && data.keys().hasOnly(['providerId', 'providerNameBn', 'brandColor', 'enabled', 'chargePerThousand', 'roundingMethod', 'minAmount', 'maxAmount', 'instructionsBn', 'displayOrder', 'updatedAt'])
+        && isValidId(data.providerId)
+        && data.providerNameBn is string && data.providerNameBn.size() >= 1 && data.providerNameBn.size() <= 80
+        && data.brandColor is string && data.brandColor.size() <= 20 && data.brandColor.matches('^#[0-9a-fA-F]{3,8}$')
+        && data.enabled is bool
+        && data.chargePerThousand is number && data.chargePerThousand >= 0 && data.chargePerThousand <= 200
+        && data.roundingMethod in ['ROUND', 'CEIL', 'FLOOR']
+        && isValidWholeTaka(data.minAmount) && data.minAmount >= 1
+        && isValidWholeTaka(data.maxAmount) && data.maxAmount >= data.minAmount && data.maxAmount <= 1000000
+        && isOptionalString(data, 'instructionsBn', 400)
+        && data.displayOrder is number && data.displayOrder >= 0 && data.displayOrder <= 9999
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStaticQRCode(data) {
+      return data.keys().hasAll(['providerId', 'providerNameBn', 'accountName', 'active', 'updatedAt'])
+        && data.keys().hasOnly(['providerId', 'providerNameBn', 'accountName', 'accountNumber', 'qrImageUrl', 'instructionsBn', 'compatibilityNoteBn', 'active', 'updatedAt'])
+        && isValidId(data.providerId)
+        && data.providerNameBn is string && data.providerNameBn.size() >= 1 && data.providerNameBn.size() <= 80
+        && data.accountName is string && data.accountName.size() >= 1 && data.accountName.size() <= 120
+        && isOptionalString(data, 'accountNumber', 30)
+        && (!('qrImageUrl' in data) || isValidSafeUrl(data.qrImageUrl, 400000))
+        && isOptionalString(data, 'instructionsBn', 400)
+        && isOptionalString(data, 'compatibilityNoteBn', 300)
+        && data.active is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPromotionalBanner(data) {
+      return data.keys().hasAll(['id', 'titleBn', 'subtitleBn', 'durationSec', 'order', 'active', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'titleBn', 'subtitleBn', 'imageUrl', 'durationSec', 'order', 'active', 'updatedAt'])
+        && isValidId(data.id)
+        && data.titleBn is string && data.titleBn.size() >= 1 && data.titleBn.size() <= 120
+        && data.subtitleBn is string && data.subtitleBn.size() <= 240
+        && (!('imageUrl' in data) || isValidSafeUrl(data.imageUrl, 400000))
+        && data.durationSec is number && data.durationSec >= 2 && data.durationSec <= 30
+        && data.order is number && data.order >= 0 && data.order <= 9999
+        && data.active is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAnnouncement(data) {
+      return data.keys().hasAll(['id', 'textBn', 'order', 'active', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'textBn', 'order', 'active', 'updatedAt'])
+        && isValidId(data.id)
+        && data.textBn is string && data.textBn.size() >= 1 && data.textBn.size() <= 350
+        && data.order is number && data.order >= 0 && data.order <= 9999
+        && data.active is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCustomerMessage(data) {
+      return data.keys().hasAll(['id', 'type', 'textBn', 'order', 'active', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'type', 'textBn', 'order', 'active', 'updatedAt'])
+        && isValidId(data.id)
+        && data.type in ['PROCESSING', 'SUCCESS', 'THANK_YOU']
+        && data.textBn is string && data.textBn.size() >= 1 && data.textBn.size() <= 260
+        && data.order is number && data.order >= 0 && data.order <= 9999
+        && data.active is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTransactionShape(data) {
+      return data.keys().hasAll([
+          'transactionId', 'serviceCategory', 'serviceTypeId', 'serviceTypeLabelBn',
+          'providerId', 'providerNameBn', 'providerColor', 'mobileNumber',
+          'amount', 'chargeOriginal', 'chargeRounded', 'chargePerThousandSnapshot',
+          'roundingMethodSnapshot', 'totalPayable', 'cashPayoutAmount', 'status',
+          'cashDeliveryConfirmed', 'paymentVerifiedManually', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'transactionId', 'serviceCategory', 'serviceTypeId', 'serviceTypeLabelBn',
+          'providerId', 'providerNameBn', 'providerColor', 'mobileNumber',
+          'amount', 'chargeOriginal', 'chargeRounded', 'chargePerThousandSnapshot',
+          'roundingMethodSnapshot', 'totalPayable', 'cashPayoutAmount', 'status',
+          'cashDeliveryConfirmed', 'paymentVerifiedManually', 'externalRef',
+          'rejectReason', 'adminUid', 'adminEmail', 'customerSessionToken',
+          'createdAt', 'updatedAt', 'completedAt'
+        ])
+        && isValidId(data.transactionId)
+        && data.serviceCategory in ['MFS', 'RECHARGE', 'CASHOUT', 'OTHER']
+        && isValidId(data.serviceTypeId)
+        && data.serviceTypeLabelBn is string && data.serviceTypeLabelBn.size() >= 1 && data.serviceTypeLabelBn.size() <= 80
+        && isValidId(data.providerId)
+        && data.providerNameBn is string && data.providerNameBn.size() >= 1 && data.providerNameBn.size() <= 80
+        && data.providerColor is string && data.providerColor.size() <= 20 && data.providerColor.matches('^#[0-9a-fA-F]{3,8}$')
+        && data.mobileNumber is string && data.mobileNumber.size() == 11 && data.mobileNumber.matches('^01[3-9][0-9]{8}$')
+        && isValidWholeTaka(data.amount) && data.amount >= 1 && data.amount <= 1000000
+        && data.chargeOriginal is number && data.chargeOriginal >= 0 && data.chargeOriginal <= 200000
+        && isValidWholeTaka(data.chargeRounded) && data.chargeRounded <= 200000
+        && data.chargePerThousandSnapshot is number && data.chargePerThousandSnapshot >= 0 && data.chargePerThousandSnapshot <= 200
+        && data.roundingMethodSnapshot in ['NONE', 'ROUND', 'CEIL', 'FLOOR']
+        && isValidWholeTaka(data.totalPayable) && data.totalPayable >= data.amount && data.totalPayable <= 1200000
+        && isValidWholeTaka(data.cashPayoutAmount) && data.cashPayoutAmount <= 1000000
+        && data.status in ['PENDING', 'CASH_RECEIVED', 'PROCESSING', 'SUCCESS', 'REJECTED', 'FAILED', 'CANCELLED']
+        && data.cashDeliveryConfirmed is bool
+        && data.paymentVerifiedManually is bool
+        && isOptionalString(data, 'externalRef', 100)
+        && isOptionalString(data, 'rejectReason', 240)
+        && isOptionalString(data, 'adminUid', 128)
+        && isOptionalString(data, 'adminEmail', 200)
+        && isOptionalString(data, 'customerSessionToken', 100)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && (!('completedAt' in data) || data.completedAt is timestamp);
+    }
+
+    function isValidCashOutPricing(data) {
+      let settingPath = /databases/$(database)/documents/cashout_settings/$(data.providerId);
+      let setting = get(settingPath).data;
+      let rawCharge = data.amount * setting.chargePerThousand / 1000.0;
+      let expectedRounded = setting.roundingMethod == 'CEIL'
+        ? math.ceil(rawCharge)
+        : (setting.roundingMethod == 'FLOOR' ? math.floor(rawCharge) : math.round(rawCharge));
+      return exists(settingPath)
+        && setting.enabled == true
+        && data.amount >= setting.minAmount
+        && data.amount <= setting.maxAmount
+        && data.chargePerThousandSnapshot == setting.chargePerThousand
+        && data.roundingMethodSnapshot == setting.roundingMethod
+        && math.abs(data.chargeOriginal - rawCharge) <= 0.005
+        && data.chargeRounded == expectedRounded
+        && data.totalPayable == data.amount + data.chargeRounded
+        && data.cashPayoutAmount == data.amount;
+    }
+
+    function isValidStandardServicePricing(data) {
+      let servicePath = /databases/$(database)/documents/services/$(data.providerId);
+      let svc = get(servicePath).data;
+      return exists(servicePath)
+        && svc.active == true
+        && data.serviceCategory == svc.category
+        && data.serviceTypeId == svc.serviceTypeId
+        && data.amount >= svc.minAmount
+        && data.amount <= svc.maxAmount
+        && data.chargePerThousandSnapshot == 0
+        && data.roundingMethodSnapshot == 'NONE'
+        && data.chargeOriginal == 0
+        && data.chargeRounded == 0
+        && data.totalPayable == data.amount
+        && data.cashPayoutAmount == 0;
+    }
+
+    function isValidKioskLock(data) {
+      return data.keys().hasAll(['lockStatus', 'activeTransactionId', 'lastTransactionId', 'updatedAt'])
+        && data.keys().hasOnly(['lockStatus', 'activeTransactionId', 'lastTransactionId', 'updatedAt'])
+        && data.lockStatus in ['IDLE', 'LOCKED']
+        && data.activeTransactionId is string && data.activeTransactionId.size() <= 64
+        && (data.activeTransactionId == '' || isValidId(data.activeTransactionId))
+        && data.lastTransactionId is string && data.lastTransactionId.size() <= 64
+        && (data.lastTransactionId == '' || isValidId(data.lastTransactionId))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidActiveKioskStatus(data) {
+      return data.keys().hasAll([
+          'lockActive', 'transactionId', 'serviceCategory', 'serviceTypeLabelBn',
+          'providerId', 'providerNameBn', 'providerColor', 'maskedMobile',
+          'amount', 'chargeRounded', 'totalPayable', 'cashPayoutAmount', 'status', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'lockActive', 'transactionId', 'serviceCategory', 'serviceTypeLabelBn',
+          'providerId', 'providerNameBn', 'providerColor', 'maskedMobile',
+          'amount', 'chargeRounded', 'totalPayable', 'cashPayoutAmount', 'status',
+          'rejectReason', 'updatedAt'
+        ])
+        && data.lockActive is bool
+        && data.transactionId is string && data.transactionId.size() <= 64
+        && (data.transactionId == '' || isValidId(data.transactionId))
+        && data.serviceCategory in ['MFS', 'RECHARGE', 'CASHOUT', 'OTHER', '']
+        && data.serviceTypeLabelBn is string && data.serviceTypeLabelBn.size() <= 80
+        && data.providerId is string && data.providerId.size() <= 64
+        && data.providerNameBn is string && data.providerNameBn.size() <= 80
+        && data.providerColor is string && data.providerColor.size() <= 20
+        && data.maskedMobile is string && data.maskedMobile.size() <= 20
+        && isValidWholeTaka(data.amount) && data.amount <= 1000000
+        && isValidWholeTaka(data.chargeRounded) && data.chargeRounded <= 200000
+        && isValidWholeTaka(data.totalPayable) && data.totalPayable <= 1200000
+        && isValidWholeTaka(data.cashPayoutAmount) && data.cashPayoutAmount <= 1000000
+        && data.status in ['IDLE', 'PENDING', 'CASH_RECEIVED', 'PROCESSING', 'SUCCESS', 'REJECTED', 'FAILED', 'CANCELLED']
+        && isOptionalString(data, 'rejectReason', 240)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['id', 'action', 'adminUid', 'adminEmail', 'timestamp'])
+        && data.keys().hasOnly(['id', 'action', 'transactionId', 'previousStatus', 'newStatus', 'adminUid', 'adminEmail', 'note', 'timestamp'])
+        && isValidId(data.id)
+        && data.action is string && data.action.size() >= 1 && data.action.size() <= 80
+        && isOptionalString(data, 'transactionId', 64)
+        && isOptionalString(data, 'previousStatus', 40)
+        && isOptionalString(data, 'newStatus', 40)
+        && isValidId(data.adminUid)
+        && data.adminEmail is string && data.adminEmail.size() <= 200
+        && isOptionalString(data, 'note', 300)
+        && data.timestamp is timestamp;
+    }
+
+    function isKioskLockIdle() {
+      let lockPath = /databases/$(database)/documents/system_state/kiosk_lock;
+      return !exists(lockPath) || get(lockPath).data.lockStatus == 'IDLE';
+    }
+
+    function isAtomicCustomerLockMatch(txId, data) {
+      let lockAfter = getAfter(/databases/$(database)/documents/system_state/kiosk_lock).data;
+      let statusAfter = getAfter(/databases/$(database)/documents/active_kiosk_status/current).data;
+      return lockAfter.lockStatus == 'LOCKED'
+        && lockAfter.activeTransactionId == txId
+        && statusAfter.lockActive == true
+        && statusAfter.transactionId == txId
+        && statusAfter.status == 'PENDING'
+        && statusAfter.providerId == data.providerId
+        && statusAfter.amount == data.amount
+        && statusAfter.chargeRounded == data.chargeRounded
+        && statusAfter.totalPayable == data.totalPayable
+        && statusAfter.cashPayoutAmount == data.cashPayoutAmount;
+    }
+
+    // ---------------------------------------------------------
+    // Admins Collection
+    // ---------------------------------------------------------
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && (isAdmin() || (isVerifiedEmail() && request.auth.uid == adminId));
+      allow list: if isAdmin();
+      allow create: if isValidId(adminId)
+        && isValidAdminUser(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (isBootstrappedAdmin() && adminId == request.auth.uid && incoming().uid == request.auth.uid && incoming().email == request.auth.token.email) ||
+          isAdmin()
+        );
+      allow update: if isValidId(adminId)
+        && isValidAdminUser(incoming())
+        && isAdmin()
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'active', 'updatedAt']);
+      allow delete: if isValidId(adminId) && isAdmin() && adminId != request.auth.uid;
+    }
+
+    // ---------------------------------------------------------
+    // Public Kiosk Config & Content Collections
+    // ---------------------------------------------------------
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId);
+      allow list: if true;
+      allow create, update: if isValidId(settingId) && isAdmin() && isValidAppSettings(incoming()) && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /service_types/{typeId} {
+      allow get: if isValidId(typeId);
+      allow list: if true;
+      allow create, update: if isValidId(typeId) && isAdmin() && isValidServiceType(incoming()) && incoming().updatedAt == request.time;
+      allow delete: if isValidId(typeId) && isAdmin();
+    }
+
+    match /services/{serviceId} {
+      allow get: if isValidId(serviceId);
+      allow list: if true;
+      allow create, update: if isValidId(serviceId) && isAdmin() && isValidServiceProvider(incoming()) && incoming().updatedAt == request.time;
+      allow delete: if isValidId(serviceId) && isAdmin();
+    }
+
+    match /cashout_settings/{providerId} {
+      allow get: if isValidId(providerId);
+      allow list: if true;
+      allow create, update: if isValidId(providerId) && isAdmin() && isValidCashOutSetting(incoming()) && incoming().updatedAt == request.time;
+      allow delete: if isValidId(providerId) && isAdmin();
+    }
+
+    match /qr_codes/{qrId} {
+      allow get: if isValidId(qrId);
+      allow list: if true;
+      allow create, update: if isValidId(qrId) && isAdmin() && isValidStaticQRCode(incoming()) && incoming().updatedAt == request.time;
+      allow delete: if isValidId(qrId) && isAdmin();
+    }
+
+    match /promotional_banners/{bannerId} {
+      allow get: if isValidId(bannerId);
+      allow list: if true;
+      allow create, update: if isValidId(bannerId) && isAdmin() && isValidPromotionalBanner(incoming()) && incoming().updatedAt == request.time;
+      allow delete: if isValidId(bannerId) && isAdmin();
+    }
+
+    match /announcements/{announcementId} {
+      allow get: if isValidId(announcementId);
+      allow list: if true;
+      allow create, update: if isValidId(announcementId) && isAdmin() && isValidAnnouncement(incoming()) && incoming().updatedAt == request.time;
+      allow delete: if isValidId(announcementId) && isAdmin();
+    }
+
+    match /customer_messages/{messageId} {
+      allow get: if isValidId(messageId);
+      allow list: if true;
+      allow create, update: if isValidId(messageId) && isAdmin() && isValidCustomerMessage(incoming()) && incoming().updatedAt == request.time;
+      allow delete: if isValidId(messageId) && isAdmin();
+    }
+
+    // ---------------------------------------------------------
+    // Private Transactions Collection (Admin read/list/update; Atomic Customer create)
+    // ---------------------------------------------------------
+    match /transactions/{txId} {
+      allow get: if isValidId(txId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(txId)
+        && isValidTransactionShape(incoming())
+        && incoming().transactionId == txId
+        && incoming().status == 'PENDING'
+        && incoming().cashDeliveryConfirmed == false
+        && incoming().paymentVerifiedManually == false
+        && !('adminUid' in incoming())
+        && !('adminEmail' in incoming())
+        && !('completedAt' in incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isKioskLockIdle()
+        && isAtomicCustomerLockMatch(txId, incoming())
+        && (
+          (incoming().serviceCategory == 'CASHOUT' && isValidCashOutPricing(incoming())) ||
+          (incoming().serviceCategory != 'CASHOUT' && isValidStandardServicePricing(incoming()))
+        );
+      allow update: if isValidId(txId)
+        && isAdmin()
+        && isValidTransactionShape(incoming())
+        && !(existing().status in ['SUCCESS', 'REJECTED', 'FAILED', 'CANCELLED'])
+        && incoming().transactionId == existing().transactionId
+        && incoming().serviceCategory == existing().serviceCategory
+        && incoming().serviceTypeId == existing().serviceTypeId
+        && incoming().providerId == existing().providerId
+        && incoming().mobileNumber == existing().mobileNumber
+        && incoming().amount == existing().amount
+        && incoming().chargeOriginal == existing().chargeOriginal
+        && incoming().chargeRounded == existing().chargeRounded
+        && incoming().chargePerThousandSnapshot == existing().chargePerThousandSnapshot
+        && incoming().roundingMethodSnapshot == existing().roundingMethodSnapshot
+        && incoming().totalPayable == existing().totalPayable
+        && incoming().cashPayoutAmount == existing().cashPayoutAmount
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().adminUid == request.auth.uid
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'cashDeliveryConfirmed', 'paymentVerifiedManually',
+          'externalRef', 'rejectReason', 'adminUid', 'adminEmail',
+          'updatedAt', 'completedAt'
+        ])
+        && (
+          incoming().status != 'SUCCESS' ||
+          existing().serviceCategory != 'CASHOUT' ||
+          (incoming().cashDeliveryConfirmed == true && incoming().paymentVerifiedManually == true)
+        );
+      allow delete: if false;
+    }
+
+    // ---------------------------------------------------------
+    // Atomic Single-Active-Request Kiosk Lock
+    // ---------------------------------------------------------
+    match /system_state/{stateId} {
+      allow get: if isValidId(stateId) && (stateId == 'kiosk_lock' || isAdmin());
+      allow list: if isAdmin();
+      allow create: if stateId == 'kiosk_lock'
+        && isValidKioskLock(incoming())
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (incoming().lockStatus == 'LOCKED'
+            && incoming().activeTransactionId != ''
+            && existsAfter(/databases/$(database)/documents/transactions/$(incoming().activeTransactionId))
+            && getAfter(/databases/$(database)/documents/transactions/$(incoming().activeTransactionId)).data.status == 'PENDING')
+        );
+      allow update: if stateId == 'kiosk_lock'
+        && isValidKioskLock(incoming())
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (existing().lockStatus == 'IDLE'
+            && incoming().lockStatus == 'LOCKED'
+            && incoming().activeTransactionId != ''
+            && existsAfter(/databases/$(database)/documents/transactions/$(incoming().activeTransactionId))
+            && getAfter(/databases/$(database)/documents/transactions/$(incoming().activeTransactionId)).data.status == 'PENDING')
+        );
+      allow delete: if false;
+    }
+
+    // ---------------------------------------------------------
+    // Public Masked Active Kiosk Status Mirror (Zero PII)
+    // ---------------------------------------------------------
+    match /active_kiosk_status/{statusId} {
+      allow get: if isValidId(statusId) && (statusId == 'current' || isAdmin());
+      allow list: if isAdmin();
+      allow create: if statusId == 'current'
+        && isValidActiveKioskStatus(incoming())
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (incoming().lockActive == true
+            && incoming().status == 'PENDING'
+            && incoming().transactionId != ''
+            && isKioskLockIdle()
+            && existsAfter(/databases/$(database)/documents/transactions/$(incoming().transactionId)))
+        );
+      allow update: if statusId == 'current'
+        && isValidActiveKioskStatus(incoming())
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (existing().lockActive == false
+            && incoming().lockActive == true
+            && incoming().status == 'PENDING'
+            && incoming().transactionId != ''
+            && isKioskLockIdle()
+            && existsAfter(/databases/$(database)/documents/transactions/$(incoming().transactionId)))
+        );
+      allow delete: if false;
+    }
+
+    // ---------------------------------------------------------
+    // Immutable Audit Logs
+    // ---------------------------------------------------------
+    match /audit_logs/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(logId)
+        && isAdmin()
+        && isValidAuditLog(incoming())
+        && incoming().id == logId
+        && incoming().adminUid == request.auth.uid
+        && incoming().timestamp == request.time;
+      allow update, delete: if false;
+    }
+  }
+}

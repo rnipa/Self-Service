@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
+import { onAuthStateChanged, sendEmailVerification, signOut, type User } from 'firebase/auth';
 import { doc, getDoc, getDocFromCache } from 'firebase/firestore';
 import {
   ArrowLeftRight,
@@ -141,36 +141,41 @@ export const AdminApp: React.FC<AdminAppProps> = ({ pathname, navigate, onResetM
     }, 3200);
   };
 
+  // Reusable role verification helper (also called after email verification reload)
+  const verifyAdminUser = async (u: User | null) => {
+    setUser(u);
+    if (!u || !u.emailVerified) {
+      setIsAuthorized(false);
+      setAuthReady(true);
+      return;
+    }
+
+    if (u.email === BOOTSTRAPPED_ADMIN_EMAIL) {
+      setIsAuthorized(true);
+      setAuthReady(true);
+      void ensureAdminProfile(u.uid, u.email, u.displayName || 'মালিক', 'OWNER').catch(() => {});
+      return;
+    }
+
+    try {
+      const snap = await getDoc(doc(db, 'admins', u.uid));
+      setIsAuthorized(snap.exists() && snap.data().active !== false);
+    } catch {
+      try {
+        const cached = await getDocFromCache(doc(db, 'admins', u.uid));
+        setIsAuthorized(cached.exists() && cached.data().active !== false);
+      } catch {
+        setIsAuthorized(false);
+      }
+    } finally {
+      setAuthReady(true);
+    }
+  };
+
   // Auth & Role Verification Gate
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, async (u) => {
-      setUser(u);
-      if (!u || !u.emailVerified) {
-        setIsAuthorized(false);
-        setAuthReady(true);
-        return;
-      }
-
-      if (u.email === BOOTSTRAPPED_ADMIN_EMAIL) {
-        setIsAuthorized(true);
-        setAuthReady(true);
-        void ensureAdminProfile(u.uid, u.email, u.displayName || 'মালিক', 'OWNER').catch(() => {});
-        return;
-      }
-
-      try {
-        const snap = await getDoc(doc(db, 'admins', u.uid));
-        setIsAuthorized(snap.exists() && snap.data().active !== false);
-      } catch {
-        try {
-          const cached = await getDocFromCache(doc(db, 'admins', u.uid));
-          setIsAuthorized(cached.exists() && cached.data().active !== false);
-        } catch {
-          setIsAuthorized(false);
-        }
-      } finally {
-        setAuthReady(true);
-      }
+    const unsub = onAuthStateChanged(auth, (u) => {
+      void verifyAdminUser(u);
     });
     return () => unsub();
   }, []);
@@ -263,11 +268,25 @@ export const AdminApp: React.FC<AdminAppProps> = ({ pathname, navigate, onResetM
     );
   }
 
+  const handleResendVerification = async () => {
+    if (!auth.currentUser) return;
+    await sendEmailVerification(auth.currentUser);
+  };
+
+  const handleRefreshVerification = async () => {
+    if (!auth.currentUser) return;
+    await auth.currentUser.reload();
+    await verifyAdminUser(auth.currentUser);
+  };
+
   if (!user || !isAuthorized) {
     return (
       <>
         <AdminLogin
-          unauthorizedEmail={user && !isAuthorized ? user.email : null}
+          unverifiedEmail={user && !user.emailVerified ? user.email : null}
+          unauthorizedEmail={user && user.emailVerified && !isAuthorized ? user.email : null}
+          onResendVerification={handleResendVerification}
+          onRefreshVerification={handleRefreshVerification}
           onSignOut={user ? () => void handleSignOut() : undefined}
           onBackToModeSelect={() => {
             if (onResetMode) onResetMode();

@@ -1,41 +1,159 @@
 import React, { useState } from 'react';
-import { AlertCircle, ArrowLeft, Loader2, LogIn, ShieldCheck } from 'lucide-react';
-import { signInWithPopup } from 'firebase/auth';
+import {
+  AlertCircle,
+  ArrowLeft,
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Loader2,
+  LogIn,
+  MailCheck,
+  RefreshCw,
+  ShieldCheck,
+  UserPlus,
+} from 'lucide-react';
+import {
+  createUserWithEmailAndPassword,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+} from 'firebase/auth';
 import { BRAND_ASSETS, DEFAULT_APP_NAME, DEFAULT_BUSINESS_NAME } from '../lib/constants';
 import { auth, getFriendlyBnError, googleProvider } from '../lib/firebase';
 
 interface AdminLoginProps {
   unauthorizedEmail?: string | null;
+  unverifiedEmail?: string | null;
+  onResendVerification?: () => Promise<void>;
+  onRefreshVerification?: () => Promise<void>;
   onSignOut?: () => void;
   onBackToModeSelect?: () => void;
 }
 
 export const AdminLogin: React.FC<AdminLoginProps> = ({
   unauthorizedEmail,
+  unverifiedEmail,
+  onResendVerification,
+  onRefreshVerification,
   onSignOut,
   onBackToModeSelect,
 }) => {
+  const [authMode, setAuthMode] = useState<'signin' | 'signup'>('signin');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [googleBusy, setGoogleBusy] = useState(false);
+  const [verifyBusy, setVerifyBusy] = useState(false);
   const [error, setError] = useState('');
+  const [info, setInfo] = useState('');
+
   const isNativeApk =
     typeof window !== 'undefined' &&
-    Boolean((window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.());
+    Boolean(
+      (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.()
+    );
+
+  const handleEmailSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setInfo('');
+
+    const cleanEmail = email.trim();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      setError('সঠিক ইমেইল ঠিকানা লিখুন।');
+      return;
+    }
+    if (password.length < 6) {
+      setError('পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।');
+      return;
+    }
+
+    setBusy(true);
+    try {
+      if (authMode === 'signup') {
+        const cred = await createUserWithEmailAndPassword(auth, cleanEmail, password);
+        await sendEmailVerification(cred.user).catch(() => {});
+        setInfo(
+          'অ্যাকাউন্ট তৈরি হয়েছে! আপনার ইমেইলে পাঠানো ভেরিফিকেশন লিংকে ক্লিক করে তারপর নিচের বাটনে ট্যাপ করুন।'
+        );
+      } else {
+        await signInWithEmailAndPassword(auth, cleanEmail, password);
+      }
+    } catch (err) {
+      setError(getFriendlyBnError(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handlePasswordReset = async () => {
+    setError('');
+    setInfo('');
+    const cleanEmail = email.trim();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      setError('পাসওয়ার্ড সেট বা রিসেট করতে উপরে আপনার ইমেইল ঠিকানাটি লিখুন।');
+      return;
+    }
+    setBusy(true);
+    try {
+      await sendPasswordResetEmail(auth, cleanEmail);
+      setInfo(
+        `${cleanEmail} ঠিকানায় পাসওয়ার্ড সেট/রিসেট করার লিংক পাঠানো হয়েছে। ইনবক্স (বা Spam) চেক করে পাসওয়ার্ড সেট করুন এবং এখানে লগইন করুন।`
+      );
+    } catch (err) {
+      setError(getFriendlyBnError(err));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const handleGoogleSignIn = async () => {
     setError('');
-    setBusy(true);
+    setInfo('');
+    if (isNativeApk) {
+      setError('Android APK-এর ভেতরে Google পপ-আপ কাজ করে না। উপরের ইমেইল ও পাসওয়ার্ড দিয়ে সরাসরি লগইন করুন।');
+      return;
+    }
+    setGoogleBusy(true);
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
-      if (isNativeApk) {
-        setError(
-          'Android APK-এর ভেতরে Google লগইন ব্লক হয়েছে। অ্যাডমিন প্যানেলটি আপনার ফোনের Chrome ব্রাউজার থেকে ওপেন করে লগইন করুন—কাস্টমার ডিসপ্লে APK-তে সরাসরি চলবে।'
-        );
-      } else {
-        setError(getFriendlyBnError(err));
-      }
+      setError(getFriendlyBnError(err));
     } finally {
-      setBusy(false);
+      setGoogleBusy(false);
+    }
+  };
+
+  const handleResend = async () => {
+    if (!onResendVerification) return;
+    setError('');
+    setInfo('');
+    setVerifyBusy(true);
+    try {
+      await onResendVerification();
+      setInfo('ভেরিফিকেশন ইমেইল আবার পাঠানো হয়েছে। ইনবক্স বা Spam ফোল্ডার চেক করুন।');
+    } catch (err) {
+      setError(getFriendlyBnError(err));
+    } finally {
+      setVerifyBusy(false);
+    }
+  };
+
+  const handleRefresh = async () => {
+    if (!onRefreshVerification) return;
+    setError('');
+    setInfo('');
+    setVerifyBusy(true);
+    try {
+      await onRefreshVerification();
+      setError('ইমেইলটি এখনো যাচাই (Verify) হয়নি। ইমেইলের লিংকে ক্লিক করে আবার চেষ্টা করুন।');
+    } catch (err) {
+      setError(getFriendlyBnError(err));
+    } finally {
+      setVerifyBusy(false);
     }
   };
 
@@ -82,9 +200,9 @@ export const AdminLogin: React.FC<AdminLoginProps> = ({
       </div>
 
       {/* Right Sign-in Form */}
-      <div className="flex items-center justify-center p-6 sm:p-10">
-        <div className="w-full max-w-md bg-white rounded-3xl border border-emerald-900/10 p-7 sm:p-9 shadow-sm space-y-6">
-          <div className="flex items-center gap-3 lg:hidden pb-2 border-b border-slate-100">
+      <div className="flex items-center justify-center p-5 sm:p-10">
+        <div className="w-full max-w-md bg-white rounded-3xl border border-emerald-900/10 p-6 sm:p-8 shadow-sm space-y-5">
+          <div className="flex items-center gap-3 lg:hidden pb-3 border-b border-slate-100">
             <img
               src={BRAND_ASSETS.logo}
               alt={DEFAULT_BUSINESS_NAME}
@@ -97,20 +215,22 @@ export const AdminLogin: React.FC<AdminLoginProps> = ({
             </div>
           </div>
 
-          <div className="space-y-2">
+          <div className="space-y-1.5">
             <div className="inline-flex items-center gap-1.5 text-emerald-700 text-xs font-semibold">
               <ShieldCheck className="w-4 h-4" />
               <span>সংরক্ষিত প্রবেশাধিকার</span>
             </div>
             <h2 className="text-2xl font-extrabold text-[#0f1f18]">
-              অ্যাডমিন লগইন
+              {unverifiedEmail ? 'ইমেইল যাচাই করুন' : authMode === 'signup' ? 'অ্যাডমিন অ্যাকাউন্ট তৈরি' : 'অ্যাডমিন লগইন'}
             </h2>
             <p className="text-sm text-slate-600 leading-relaxed">
-              আপনার অনুমোদিত Google অ্যাকাউন্ট দিয়ে নিরাপদে প্রবেশ করুন।
+              {unverifiedEmail
+                ? `${unverifiedEmail} ঠিকানায় পাঠানো ভেরিফিকেশন লিংকে ক্লিক করে অ্যাডমিন অ্যাক্সেস সক্রিয় করুন।`
+                : 'ইমেইল ও পাসওয়ার্ড দিয়ে সরাসরি APK বা ব্রাউজার থেকে নিরাপদে প্রবেশ করুন।'}
             </p>
           </div>
 
-          {unauthorizedEmail && (
+          {unauthorizedEmail && !unverifiedEmail && (
             <div
               role="alert"
               className="rounded-2xl bg-amber-50 border border-amber-200 p-4 text-sm text-amber-900 space-y-2"
@@ -131,38 +251,194 @@ export const AdminLogin: React.FC<AdminLoginProps> = ({
             </div>
           )}
 
+          {info && (
+            <div
+              role="status"
+              className="flex items-start gap-2.5 rounded-2xl bg-emerald-50 border border-emerald-200 px-4 py-3 text-xs sm:text-sm text-emerald-900 leading-relaxed"
+            >
+              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-700" />
+              <span>{info}</span>
+            </div>
+          )}
+
           {error && (
             <div
               role="alert"
-              className="flex items-start gap-2.5 rounded-2xl bg-rose-50 border border-rose-200 px-4 py-3 text-sm text-rose-800"
+              className="flex items-start gap-2.5 rounded-2xl bg-rose-50 border border-rose-200 px-4 py-3 text-xs sm:text-sm text-rose-800 leading-relaxed"
             >
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
               <span>{error}</span>
             </div>
           )}
 
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void handleGoogleSignIn()}
-            className="w-full h-14 rounded-2xl bg-emerald-700 hover:bg-emerald-800 disabled:bg-emerald-400 text-white font-bold text-base flex items-center justify-center gap-2.5 transition-colors shadow-sm"
-          >
-            {busy ? (
-              <>
-                <Loader2 className="w-5 h-5 animate-spin" />
-                লগইন হচ্ছে...
-              </>
-            ) : (
-              <>
-                <LogIn className="w-5 h-5" />
-                Google অ্যাকাউন্ট দিয়ে লগইন করুন
-              </>
-            )}
-          </button>
+          {unverifiedEmail ? (
+            <div className="space-y-3">
+              <div className="rounded-2xl bg-amber-50 border border-amber-200 p-4 text-xs text-amber-950 leading-relaxed flex items-start gap-2.5">
+                <MailCheck className="w-5 h-5 shrink-0 text-amber-700 mt-0.5" />
+                <span>
+                  নিরাপত্তার জন্য প্রথমবার ইমেইলটি ভেরিফাই করতে হবে। Gmail ইনবক্স (বা Spam ফোল্ডার) খুলে ভেরিফিকেশন লিংকে ক্লিক করুন।
+                </span>
+              </div>
 
-          <p className="text-xs text-slate-500 text-center leading-relaxed">
-            কাস্টমার ডিসপ্লে ও অ্যাডমিন প্যানেল সম্পূর্ণ আলাদাভাবে পরিচালিত হয়। নিরাপত্তার স্বার্থে কাজ শেষে অবশ্যই লগআউট করুন।
-          </p>
+              <button
+                type="button"
+                disabled={verifyBusy}
+                onClick={() => void handleRefresh()}
+                className="w-full h-12 rounded-2xl bg-emerald-700 hover:bg-emerald-800 disabled:bg-emerald-400 text-white font-bold text-sm flex items-center justify-center gap-2 transition-colors"
+              >
+                {verifyBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
+                যাচাই করেছি, প্রবেশ করুন
+              </button>
+
+              <button
+                type="button"
+                disabled={verifyBusy}
+                onClick={() => void handleResend()}
+                className="w-full h-11 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs flex items-center justify-center gap-2 transition-colors"
+              >
+                ভেরিফিকেশন ইমেইল আবার পাঠান
+              </button>
+
+              {onSignOut && (
+                <button
+                  type="button"
+                  onClick={onSignOut}
+                  className="w-full text-xs font-bold text-slate-600 hover:text-slate-900 underline py-1"
+                >
+                  অন্য অ্যাকাউন্ট দিয়ে লগইন করুন
+                </button>
+              )}
+            </div>
+          ) : (
+            <>
+              {/* Email + Password Form (works 100% natively inside APK & Browser) */}
+              <form onSubmit={(e) => void handleEmailSubmit(e)} className="space-y-3.5">
+                <div className="space-y-1.5">
+                  <label htmlFor="admin-email" className="block text-xs font-bold text-slate-700">
+                    ইমেইল ঠিকানা
+                  </label>
+                  <input
+                    id="admin-email"
+                    type="email"
+                    autoComplete="email"
+                    required
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="rasidulhasanifty@gmail.com"
+                    className="w-full h-12 rounded-2xl border border-slate-300 px-4 text-sm text-[#0f1f18] focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:border-emerald-600"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label htmlFor="admin-password" className="block text-xs font-bold text-slate-700">
+                    পাসওয়ার্ড
+                  </label>
+                  <div className="relative">
+                    <input
+                      id="admin-password"
+                      type={showPassword ? 'text' : 'password'}
+                      autoComplete={authMode === 'signup' ? 'new-password' : 'current-password'}
+                      required
+                      minLength={6}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="কমপক্ষে ৬ অক্ষর"
+                      className="w-full h-12 rounded-2xl border border-slate-300 pl-4 pr-12 text-sm text-[#0f1f18] focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:border-emerald-600"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((s) => !s)}
+                      aria-label={showPassword ? 'পাসওয়ার্ড লুকান' : 'পাসওয়ার্ড দেখুন'}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 w-9 h-9 rounded-xl hover:bg-slate-100 text-slate-500 flex items-center justify-center"
+                    >
+                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="w-full h-13 rounded-2xl bg-emerald-700 hover:bg-emerald-800 disabled:bg-emerald-400 text-white font-bold text-sm sm:text-base flex items-center justify-center gap-2 transition-colors shadow-sm"
+                >
+                  {busy ? (
+                    <>
+                      <Loader2 className="w-5 h-5 animate-spin" />
+                      অপেক্ষা করুন...
+                    </>
+                  ) : authMode === 'signup' ? (
+                    <>
+                      <UserPlus className="w-5 h-5" />
+                      নতুন অ্যাকাউন্ট তৈরি করুন
+                    </>
+                  ) : (
+                    <>
+                      <LogIn className="w-5 h-5" />
+                      অ্যাডমিন প্যানেলে লগইন করুন
+                    </>
+                  )}
+                </button>
+
+                <div className="flex items-center justify-between gap-2 text-xs pt-0.5">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handlePasswordReset()}
+                    className="inline-flex items-center gap-1 font-semibold text-emerald-800 hover:underline"
+                  >
+                    <KeyRound className="w-3.5 h-3.5" />
+                    পাসওয়ার্ড সেট / ভুলে গেছেন?
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthMode((m) => (m === 'signin' ? 'signup' : 'signin'));
+                      setError('');
+                      setInfo('');
+                    }}
+                    className="font-semibold text-slate-600 hover:text-emerald-900 hover:underline"
+                  >
+                    {authMode === 'signin' ? 'নতুন পাসওয়ার্ড অ্যাকাউন্ট' : 'লগইন ফর্মে ফিরুন'}
+                  </button>
+                </div>
+              </form>
+
+              {!isNativeApk && (
+                <>
+                  <div className="flex items-center gap-3">
+                    <div className="h-px bg-slate-200 flex-1" />
+                    <span className="text-xs font-semibold text-slate-400">অথবা</span>
+                    <div className="h-px bg-slate-200 flex-1" />
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={googleBusy}
+                    onClick={() => void handleGoogleSignIn()}
+                    className="w-full h-12 rounded-2xl bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 font-bold text-sm flex items-center justify-center gap-2 transition-colors"
+                  >
+                    {googleBusy ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        Google লগইন হচ্ছে...
+                      </>
+                    ) : (
+                      <>
+                        <LogIn className="w-4 h-4 text-emerald-700" />
+                        Google অ্যাকাউন্ট দিয়ে লগইন
+                      </>
+                    )}
+                  </button>
+                </>
+              )}
+
+              {isNativeApk && (
+                <p className="text-[11px] text-slate-500 text-center leading-relaxed bg-slate-50 rounded-xl px-3 py-2 border border-slate-200/70">
+                  APK অ্যাপে একবার লগইন করলেই সেশন সেভ থাকবে—বারবার লগইন করতে হবে না।
+                </p>
+              )}
+            </>
+          )}
 
           {onBackToModeSelect && (
             <button

@@ -117,7 +117,7 @@ export const ModeSelector: React.FC<ModeSelectorProps> = ({
                   <ShieldCheck className="w-6 h-6" />
                 </div>
                 <span className="inline-flex items-center gap-1 text-xs font-bold px-3 py-1 rounded-xl bg-slate-100 text-slate-700">
-                  Google লগইন
+                  নিরাপদ লগইন
                 </span>
               </div>
               <div className="space-y-1.5">

@@ -131,6 +131,36 @@ export function getFriendlyBnError(error: unknown): string {
   if (msg.includes('permission-denied') || msg.includes('Missing or insufficient permissions')) {
     return 'অনুমতিজনিত ত্রুটি হয়েছে। তথ্য যাচাই করুন অথবা অ্যাডমিন সেশন পুনরায় লগইন করুন।';
   }
+  if (msg.includes('auth/invalid-credential') || msg.includes('auth/wrong-password') || msg.includes('auth/user-not-found')) {
+    return 'ইমেইল অথবা পাসওয়ার্ড সঠিক নয়। প্রথমবার হলে নিচে "পাসওয়ার্ড সেট / ভুলে গেছেন?" বাটনে ক্লিক করে পাসওয়ার্ড তৈরি করুন।';
+  }
+  if (msg.includes('auth/invalid-email')) {
+    return 'সঠিক ইমেইল ঠিকানা লিখুন।';
+  }
+  if (msg.includes('auth/email-already-in-use')) {
+    return 'এই ইমেইল দিয়ে ইতিমধ্যেই অ্যাকাউন্ট আছে। লগইন করুন অথবা "পাসওয়ার্ড সেট / ভুলে গেছেন?" ব্যবহার করে পাসওয়ার্ড সেট করুন।';
+  }
+  if (msg.includes('auth/weak-password')) {
+    return 'পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।';
+  }
+  if (msg.includes('auth/operation-not-allowed')) {
+    return 'Firebase Console → Authentication → Sign-in method → Email/Password চালু করা নেই। একবার চালু করে আবার চেষ্টা করুন।';
+  }
+  if (msg.includes('auth/too-many-requests')) {
+    return 'অতিরিক্ত চেষ্টার কারণে সাময়িকভাবে বন্ধ আছে। কিছুক্ষণ পরে আবার চেষ্টা করুন।';
+  }
+  if (msg.includes('auth/unauthorized-domain')) {
+    return 'এই ডোমেইনটি Firebase লগইনের জন্য অনুমোদিত নয়। অনুগ্রহ করে মূল অ্যাপ লিংকটি Chrome-এ খুলুন অথবা Firebase Console → Authorized domains-এ ডোমেইনটি যোগ করুন।';
+  }
+  if (msg.includes('auth/popup-blocked')) {
+    return 'ব্রাউজার লগইন পপ-আপ ব্লক করেছে। পপ-আপ Allow করুন অথবা Chrome ব্রাউজারে ওপেন করে চেষ্টা করুন।';
+  }
+  if (msg.includes('auth/popup-closed-by-user')) {
+    return 'লগইন সম্পন্ন হওয়ার আগেই উইন্ডোটি বন্ধ করা হয়েছে। অনুগ্রহ করে আবার চেষ্টা করুন।';
+  }
+  if (msg.includes('auth/operation-not-supported-in-this-environment') || msg.includes('auth/web-storage-unsupported')) {
+    return 'এই অ্যাপের ভেতরে Google পপ-আপ লগইন সমর্থিত নয়। উপরের ইমেইল ও পাসওয়ার্ড ফর্ম দিয়ে সরাসরি লগইন করুন।';
+  }
   if (msg.includes('unavailable') || msg.includes('network') || msg.includes('offline')) {
     return 'ইন্টারনেট সংযোগ বিচ্ছিন্ন রয়েছে। সংযোগ ফিরে এলে পুনরায় চেষ্টা করুন।';
   }

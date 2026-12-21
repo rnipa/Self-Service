@@ -6,7 +6,8 @@
  */
 
 const CACHE_PREFIX = 'rubaiya_cache_v1_';
-const MAX_ENTRY_BYTES = 450 * 1024;
+const ADMIN_CACHE_PREFIX = 'rubaiya_admin_cache_v1_';
+const MAX_ENTRY_BYTES = 900 * 1024;
 
 export const CACHE_KEYS = {
   settings: `${CACHE_PREFIX}settings`,
@@ -17,6 +18,12 @@ export const CACHE_KEYS = {
   banners: `${CACHE_PREFIX}banners`,
   announcements: `${CACHE_PREFIX}announcements`,
   messages: `${CACHE_PREFIX}messages`,
+} as const;
+
+export const ADMIN_CACHE_KEYS = {
+  transactions: `${ADMIN_CACHE_PREFIX}transactions`,
+  admins: `${ADMIN_CACHE_PREFIX}admins`,
+  auditLogs: `${ADMIN_CACHE_PREFIX}audit_logs`,
 } as const;
 
 function sanitizeForJson(value: unknown): unknown {
@@ -64,6 +71,15 @@ export function writeCache<T>(key: string, data: T): void {
     window.localStorage.setItem(key, serialized);
   } catch {
     // Ignore QuotaExceededError or private-mode storage blocks
+  }
+}
+
+export function clearAdminCache(): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    Object.values(ADMIN_CACHE_KEYS).forEach((k) => window.localStorage.removeItem(k));
+  } catch {
+    // Ignore storage errors
   }
 }
 

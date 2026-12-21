@@ -87,9 +87,9 @@ jobs:
           test -f dist/index.html
           ls -la dist
 
-      - name: Install Capacitor 7 and create Android project
+      - name: Install Capacitor 7 + Native Google Sign-In & Notifications
         run: |
-          npm install --no-save --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
+          npm install --no-save --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capgo/capacitor-social-login@7.20.0 @capacitor/local-notifications@7.0.7
           rm -rf android
           npx cap add android
 
@@ -167,6 +167,8 @@ jobs:
               "android.permission.INTERNET",
               "android.permission.ACCESS_NETWORK_STATE",
               "android.permission.WAKE_LOCK",
+              "android.permission.POST_NOTIFICATIONS",
+              "android.permission.VIBRATE",
           ]:
               if perm not in manifest:
                   manifest = manifest.replace(
@@ -266,8 +268,28 @@ jobs:
           print("Android customization completed successfully.")
           PY
 
-      - name: Sync web bundle into Android project
-        run: npx cap sync android
+      - name: Sync web bundle and configure Google-only SocialLogin
+        run: |
+          npx cap sync android
+          cat >> android/gradle.properties <<'PROPS'
+
+          socialLogin.google.include=true
+          socialLogin.facebook.include=false
+          socialLogin.apple.include=false
+          socialLogin.twitter.include=false
+          PROPS
+
+      - name: Configure optional persistent signing keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            mkdir -p ~/.android
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > ~/.android/debug.keystore
+            echo "Loaded persistent debug.keystore from GitHub secret."
+          else
+            echo "Using generated debug.keystore (set ANDROID_DEBUG_KEYSTORE_BASE64 secret to lock SHA-1 forever)."
+          fi
 
       - name: Build Debug APK with Gradle
         run: |
@@ -276,12 +298,24 @@ jobs:
           cd android
           ./gradlew assembleDebug --no-daemon --stacktrace
 
-      - name: Stage APK file
+      - name: Stage APK file and print SHA-1 for Firebase Console
         run: |
           APK_PATH="android/app/build/outputs/apk/debug/app-debug.apk"
           test -f "$APK_PATH"
           cp "$APK_PATH" rubaiya-self-service.apk
           ls -lh rubaiya-self-service.apk
+          {
+            echo "### Android APK Ready — Native Google Sign-In Setup"
+            echo "- **Package name:** \`com.rubaiyapharmacy.selfservice\`"
+            echo "- **Web OAuth Client ID:** \`969947653308-klck8uno9pp76sg1kkb1c6kf4ld30rml.apps.googleusercontent.com\`"
+            if [ -f ~/.android/debug.keystore ]; then
+              echo ""
+              echo "Add this **SHA-1** fingerprint once in Firebase Console → Project Settings → Your Apps → Android App:"
+              echo '```'
+              keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -E "SHA1:|SHA256:" || true
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload downloadable APK artifact
         uses: actions/upload-artifact@v4

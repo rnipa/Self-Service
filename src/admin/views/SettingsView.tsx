@@ -1,6 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { History, Lock, Save, ShieldCheck, Smartphone, Unlock } from 'lucide-react';
-import { formatDateTimeBn } from '../../lib/bn';
+import { Bell, History, Lock, Save, Send, ShieldCheck, Smartphone, Unlock } from 'lucide-react';
+import {
+  type AdminNotificationPermission,
+  getAdminNotificationPermission,
+  requestAdminNotificationPermission,
+  sendTestAdminNotification,
+} from '../../lib/adminNotifications';
+import { formatDateTimeBn, playNotificationChime } from '../../lib/bn';
 import { DEFAULT_APP_NAME, DEFAULT_BUSINESS_NAME } from '../../lib/constants';
 import { forceUnlockKiosk, saveAppSettings } from '../../lib/db';
 import { getFriendlyBnError } from '../../lib/firebase';
@@ -37,6 +43,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   });
   const [newKioskPin, setNewKioskPin] = useState('');
   const [saving, setSaving] = useState(false);
+  const [notifPerm, setNotifPerm] = useState<AdminNotificationPermission>('prompt');
+  const [testingNotif, setTestingNotif] = useState(false);
+
+  useEffect(() => {
+    void getAdminNotificationPermission().then(setNotifPerm);
+  }, []);
 
   useEffect(() => {
     if (!settings) return;
@@ -203,6 +215,85 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             />
             নতুন রিকোয়েস্ট এলে শব্দ (Notification Sound) বাজান
           </label>
+
+          {/* Admin-only Native / Browser Notification Control */}
+          <div className="rounded-2xl border border-emerald-900/10 bg-slate-50 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-sm font-bold text-[#0f1f18]">
+                <Bell className="w-4 h-4 text-emerald-700" />
+                <span>অ্যাডমিন নোটিফিকেশন (কাস্টমার ডিসপ্লেতে বন্ধ)</span>
+              </div>
+              <span
+                className={`text-xs font-bold px-2.5 py-1 rounded-lg ${
+                  notifPerm === 'granted'
+                    ? 'bg-emerald-100 text-emerald-900'
+                    : notifPerm === 'denied'
+                    ? 'bg-rose-100 text-rose-900'
+                    : 'bg-amber-100 text-amber-900'
+                }`}
+              >
+                {notifPerm === 'granted'
+                  ? 'চালু আছে'
+                  : notifPerm === 'denied'
+                  ? 'অনুমতি বন্ধ'
+                  : notifPerm === 'unsupported'
+                  ? 'অসমর্থিত'
+                  : 'অনুমতি প্রয়োজন'}
+              </span>
+            </div>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              কাস্টমার নতুন রিকোয়েস্ট পাঠালে অ্যাডমিন ফোনে শব্দ, ভাইব্রেশন ও নোটিফিকেশন ব্যানার দেখাবে। ট্যাপ করলে সরাসরি <strong>নতুন রিকোয়েস্ট</strong> পেজে নিয়ে যাবে। ব্যাকগ্রাউন্ডে নিরবচ্ছিন্ন অ্যালার্ট পেতে ফোনের Battery Optimization বন্ধ করে রাখুন।
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {notifPerm !== 'granted' && notifPerm !== 'unsupported' && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const next = await requestAdminNotificationPermission();
+                    setNotifPerm(next);
+                    if (next === 'granted') {
+                      onToast('অ্যাডমিন নোটিফিকেশন চালু হয়েছে।');
+                    } else if (next === 'denied') {
+                      onToast(
+                        'ফোনের Settings → Apps → রুবাইয়া সেবা → Notifications থেকে চালু করুন।',
+                        'error'
+                      );
+                    }
+                  }}
+                  className="h-10 px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold flex items-center gap-1.5"
+                >
+                  <Bell className="w-3.5 h-3.5" />
+                  নোটিফিকেশন চালু করুন
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={testingNotif}
+                onClick={async () => {
+                  setTestingNotif(true);
+                  try {
+                    if (notifPerm !== 'granted') {
+                      const next = await requestAdminNotificationPermission();
+                      setNotifPerm(next);
+                    }
+                    if (draft.soundEnabled) playNotificationChime();
+                    const ok = await sendTestAdminNotification();
+                    if (ok) {
+                      onToast('টেস্ট নোটিফিকেশন পাঠানো হয়েছে।');
+                    } else {
+                      onToast('নোটিফিকেশন অনুমতি চালু করুন, তারপর আবার চেষ্টা করুন।', 'error');
+                    }
+                  } finally {
+                    setTestingNotif(false);
+                  }
+                }}
+                className="h-10 px-4 rounded-xl bg-white hover:bg-emerald-50 border border-slate-300 text-slate-800 text-xs font-bold flex items-center gap-1.5"
+              >
+                <Send className="w-3.5 h-3.5 text-emerald-700" />
+                {testingNotif ? 'পাঠানো হচ্ছে...' : 'টেস্ট নোটিফিকেশন পাঠান'}
+              </button>
+            </div>
+          </div>
         </div>
 
         {/* Kiosk Exit Password Setting */}

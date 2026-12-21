@@ -151,6 +151,25 @@ export const CustomerKioskApp: React.FC<CustomerKioskAppProps> = ({ onExitKiosk 
     return () => unsubs.forEach((u) => u());
   }, []);
 
+  // Warm browser/WebView image cache for instant banner transitions and QR display
+  useEffect(() => {
+    const urls = new Set<string>();
+    banners.forEach((b) => {
+      if (b.active && b.imageUrl) urls.add(b.imageUrl);
+    });
+    qrCodes.forEach((q) => {
+      if (q.active && q.qrImageUrl) urls.add(q.qrImageUrl);
+    });
+    services.forEach((s) => {
+      if (s.active && s.logoUrl) urls.add(s.logoUrl);
+    });
+    urls.forEach((url) => {
+      const img = new Image();
+      img.decoding = 'async';
+      img.src = url;
+    });
+  }, [banners, qrCodes, services]);
+
   const enterFullscreen = useCallback(async () => {
     try {
       if (document.fullscreenElement || !document.documentElement.requestFullscreen) return;

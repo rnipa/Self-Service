@@ -20,7 +20,7 @@ import {
   maskMobileBn,
   normalizeMobile,
 } from './bn';
-import { CACHE_KEYS, readCache, writeCache } from './cache';
+import { ADMIN_CACHE_KEYS, CACHE_KEYS, readCache, writeCache } from './cache';
 import { TERMINAL_STATUSES } from './constants';
 import { db, handleFirestoreError, OperationType } from './firebase';
 import type {
@@ -406,10 +406,16 @@ export function subscribeTransactions(
   onError?: (err: unknown) => void,
   maxCount = 500
 ): Unsubscribe {
+  const cached = readCache<TransactionRecord[]>(ADMIN_CACHE_KEYS.transactions);
+  if (cached && cached.length > 0) onData(cached);
   const q = query(collection(db, 'transactions'), orderBy('createdAt', 'desc'), limit(maxCount));
   return onSnapshot(
     q,
-    (snap) => onData(snap.docs.map((d) => d.data() as TransactionRecord)),
+    (snap) => {
+      const items = snap.docs.map((d) => d.data() as TransactionRecord);
+      writeCache(ADMIN_CACHE_KEYS.transactions, items.slice(0, 200));
+      onData(items);
+    },
     (err) => {
       if (onError) onError(err);
       else handleFirestoreError(err, OperationType.LIST, 'transactions');
@@ -422,10 +428,16 @@ export function subscribeAuditLogs(
   onError?: (err: unknown) => void,
   maxCount = 100
 ): Unsubscribe {
+  const cached = readCache<AuditLogEntry[]>(ADMIN_CACHE_KEYS.auditLogs);
+  if (cached && cached.length > 0) onData(cached);
   const q = query(collection(db, 'audit_logs'), orderBy('timestamp', 'desc'), limit(maxCount));
   return onSnapshot(
     q,
-    (snap) => onData(snap.docs.map((d) => d.data() as AuditLogEntry)),
+    (snap) => {
+      const items = snap.docs.map((d) => d.data() as AuditLogEntry);
+      writeCache(ADMIN_CACHE_KEYS.auditLogs, items.slice(0, 80));
+      onData(items);
+    },
     (err) => {
       if (onError) onError(err);
       else handleFirestoreError(err, OperationType.LIST, 'audit_logs');
@@ -437,10 +449,16 @@ export function subscribeAdmins(
   onData: (items: AdminUser[]) => void,
   onError?: (err: unknown) => void
 ): Unsubscribe {
+  const cached = readCache<AdminUser[]>(ADMIN_CACHE_KEYS.admins);
+  if (cached && cached.length > 0) onData(cached);
   const q = query(collection(db, 'admins'), limit(50));
   return onSnapshot(
     q,
-    (snap) => onData(snap.docs.map((d) => d.data() as AdminUser)),
+    (snap) => {
+      const items = snap.docs.map((d) => d.data() as AdminUser);
+      writeCache(ADMIN_CACHE_KEYS.admins, items);
+      onData(items);
+    },
     (err) => {
       if (onError) onError(err);
       else handleFirestoreError(err, OperationType.LIST, 'admins');

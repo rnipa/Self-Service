@@ -15,13 +15,20 @@ import {
 } from 'lucide-react';
 import {
   createUserWithEmailAndPassword,
+  GoogleAuthProvider,
   sendEmailVerification,
   sendPasswordResetEmail,
+  signInWithCredential,
   signInWithEmailAndPassword,
   signInWithPopup,
 } from 'firebase/auth';
 import { BRAND_ASSETS, DEFAULT_APP_NAME, DEFAULT_BUSINESS_NAME } from '../lib/constants';
 import { auth, getFriendlyBnError, googleProvider } from '../lib/firebase';
+import {
+  hasNativeGoogleLogin,
+  isNativeCapacitorApk,
+  nativeGoogleSignInForIdToken,
+} from '../lib/nativeAuth';
 
 interface AdminLoginProps {
   unauthorizedEmail?: string | null;
@@ -50,11 +57,8 @@ export const AdminLogin: React.FC<AdminLoginProps> = ({
   const [error, setError] = useState('');
   const [info, setInfo] = useState('');
 
-  const isNativeApk =
-    typeof window !== 'undefined' &&
-    Boolean(
-      (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.()
-    );
+  const isNativeApk = isNativeCapacitorApk();
+  const hasNativeGoogle = hasNativeGoogleLogin();
 
   const handleEmailSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -113,15 +117,36 @@ export const AdminLogin: React.FC<AdminLoginProps> = ({
   const handleGoogleSignIn = async () => {
     setError('');
     setInfo('');
-    if (isNativeApk) {
-      setError('Android APK-এর ভেতরে Google পপ-আপ কাজ করে না। উপরের ইমেইল ও পাসওয়ার্ড দিয়ে সরাসরি লগইন করুন।');
-      return;
-    }
     setGoogleBusy(true);
     try {
+      if (isNativeApk && hasNativeGoogle) {
+        const idToken = await nativeGoogleSignInForIdToken();
+        const credential = GoogleAuthProvider.credential(idToken);
+        await signInWithCredential(auth, credential);
+        return;
+      }
+      if (isNativeApk && !hasNativeGoogle) {
+        setError(
+          'এই পুরোনো APK-তে নেটিভ Google লগইন প্লাগইন নেই। নতুন APK বিল্ড করে ইনস্টল করুন অথবা নিচের ইমেইল ও পাসওয়ার্ড দিয়ে লগইন করুন।'
+        );
+        return;
+      }
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
-      setError(getFriendlyBnError(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      if (isNativeApk) {
+        if (/cancel/i.test(msg)) {
+          setError('Google লগইন বাতিল করা হয়েছে।');
+        } else if (/10:|DEVELOPER_ERROR|NoCredential|reauth failed|mismatch/i.test(msg)) {
+          setError(
+            'Android অ্যাপের SHA-1 ফিঙ্গারপ্রিন্ট Firebase Console-এ এখনো যুক্ত করা হয়নি। GitHub Actions-এর Summary পেজ থেকে SHA-1 কপি করে Firebase Console → Project Settings → Android App-এ যুক্ত করুন (প্যাকেজ: com.rubaiyapharmacy.selfservice)।'
+          );
+        } else {
+          setError(getFriendlyBnError(err));
+        }
+      } else {
+        setError(getFriendlyBnError(err));
+      }
     } finally {
       setGoogleBusy(false);
     }
@@ -226,7 +251,7 @@ export const AdminLogin: React.FC<AdminLoginProps> = ({
             <p className="text-sm text-slate-600 leading-relaxed">
               {unverifiedEmail
                 ? `${unverifiedEmail} ঠিকানায় পাঠানো ভেরিফিকেশন লিংকে ক্লিক করে অ্যাডমিন অ্যাক্সেস সক্রিয় করুন।`
-                : 'ইমেইল ও পাসওয়ার্ড দিয়ে সরাসরি APK বা ব্রাউজার থেকে নিরাপদে প্রবেশ করুন।'}
+                : 'Google অ্যাকাউন্ট অথবা ইমেইল ও পাসওয়ার্ড দিয়ে সরাসরি নিরাপদে প্রবেশ করুন।'}
             </p>
           </div>
 
@@ -311,7 +336,33 @@ export const AdminLogin: React.FC<AdminLoginProps> = ({
             </div>
           ) : (
             <>
-              {/* Email + Password Form (works 100% natively inside APK & Browser) */}
+              {/* Native Google Sign-In (Android Credential Manager in APK, Popup on Web) */}
+              <button
+                type="button"
+                disabled={googleBusy || busy}
+                onClick={() => void handleGoogleSignIn()}
+                className="w-full h-13 rounded-2xl bg-emerald-700 hover:bg-emerald-800 disabled:bg-emerald-400 text-white font-bold text-sm sm:text-base flex items-center justify-center gap-2.5 transition-colors shadow-sm"
+              >
+                {googleBusy ? (
+                  <>
+                    <Loader2 className="w-5 h-5 animate-spin" />
+                    Google লগইন হচ্ছে...
+                  </>
+                ) : (
+                  <>
+                    <LogIn className="w-5 h-5" />
+                    Google অ্যাকাউন্ট দিয়ে লগইন করুন
+                  </>
+                )}
+              </button>
+
+              <div className="flex items-center gap-3">
+                <div className="h-px bg-slate-200 flex-1" />
+                <span className="text-xs font-semibold text-slate-400">অথবা ইমেইল দিয়ে</span>
+                <div className="h-px bg-slate-200 flex-1" />
+              </div>
+
+              {/* Email + Password Form */}
               <form onSubmit={(e) => void handleEmailSubmit(e)} className="space-y-3.5">
                 <div className="space-y-1.5">
                   <label htmlFor="admin-email" className="block text-xs font-bold text-slate-700">
@@ -358,23 +409,23 @@ export const AdminLogin: React.FC<AdminLoginProps> = ({
 
                 <button
                   type="submit"
-                  disabled={busy}
-                  className="w-full h-13 rounded-2xl bg-emerald-700 hover:bg-emerald-800 disabled:bg-emerald-400 text-white font-bold text-sm sm:text-base flex items-center justify-center gap-2 transition-colors shadow-sm"
+                  disabled={busy || googleBusy}
+                  className="w-full h-12 rounded-2xl bg-white hover:bg-emerald-50 border border-emerald-700 text-emerald-900 font-bold text-sm flex items-center justify-center gap-2 transition-colors"
                 >
                   {busy ? (
                     <>
-                      <Loader2 className="w-5 h-5 animate-spin" />
+                      <Loader2 className="w-4 h-4 animate-spin" />
                       অপেক্ষা করুন...
                     </>
                   ) : authMode === 'signup' ? (
                     <>
-                      <UserPlus className="w-5 h-5" />
-                      নতুন অ্যাকাউন্ট তৈরি করুন
+                      <UserPlus className="w-4 h-4" />
+                      নতুন পাসওয়ার্ড অ্যাকাউন্ট তৈরি করুন
                     </>
                   ) : (
                     <>
-                      <LogIn className="w-5 h-5" />
-                      অ্যাডমিন প্যানেলে লগইন করুন
+                      <LogIn className="w-4 h-4" />
+                      ইমেইল ও পাসওয়ার্ড দিয়ে লগইন
                     </>
                   )}
                 </button>
@@ -398,43 +449,14 @@ export const AdminLogin: React.FC<AdminLoginProps> = ({
                     }}
                     className="font-semibold text-slate-600 hover:text-emerald-900 hover:underline"
                   >
-                    {authMode === 'signin' ? 'নতুন পাসওয়ার্ড অ্যাকাউন্ট' : 'লগইন ফর্মে ফিরুন'}
+                    {authMode === 'signin' ? 'নতুন অ্যাকাউন্ট' : 'লগইন ফর্ম'}
                   </button>
                 </div>
               </form>
 
-              {!isNativeApk && (
-                <>
-                  <div className="flex items-center gap-3">
-                    <div className="h-px bg-slate-200 flex-1" />
-                    <span className="text-xs font-semibold text-slate-400">অথবা</span>
-                    <div className="h-px bg-slate-200 flex-1" />
-                  </div>
-
-                  <button
-                    type="button"
-                    disabled={googleBusy}
-                    onClick={() => void handleGoogleSignIn()}
-                    className="w-full h-12 rounded-2xl bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 font-bold text-sm flex items-center justify-center gap-2 transition-colors"
-                  >
-                    {googleBusy ? (
-                      <>
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                        Google লগইন হচ্ছে...
-                      </>
-                    ) : (
-                      <>
-                        <LogIn className="w-4 h-4 text-emerald-700" />
-                        Google অ্যাকাউন্ট দিয়ে লগইন
-                      </>
-                    )}
-                  </button>
-                </>
-              )}
-
               {isNativeApk && (
                 <p className="text-[11px] text-slate-500 text-center leading-relaxed bg-slate-50 rounded-xl px-3 py-2 border border-slate-200/70">
-                  APK অ্যাপে একবার লগইন করলেই সেশন সেভ থাকবে—বারবার লগইন করতে হবে না।
+                  APK অ্যাপে একবার লগইন করলেই সেশন ও ক্যাশ ডাটা লোকালি সেভ থাকবে—সুপার ফাস্ট লোড হবে।
                 </p>
               )}
             </>

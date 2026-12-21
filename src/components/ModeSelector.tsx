@@ -2,8 +2,10 @@ import React, { useState } from 'react';
 import { signOut } from 'firebase/auth';
 import { ArrowRight, Lock, ShieldCheck, Smartphone, Store } from 'lucide-react';
 import { BRAND_ASSETS, DEFAULT_APP_NAME, DEFAULT_BUSINESS_NAME } from '../lib/constants';
+import { clearAdminCache } from '../lib/cache';
 import { auth } from '../lib/firebase';
 import { setDeviceMode, setKioskModeLocked } from '../lib/kioskLock';
+import { nativeGoogleSignOut } from '../lib/nativeAuth';
 import { OfflineBanner } from './OfflineBanner';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -23,7 +25,10 @@ export const ModeSelector: React.FC<ModeSelectorProps> = ({
     try {
       // Lock this device into Customer Kiosk mode before entering
       setKioskModeLocked(true);
+      // Clear cached owner transactions so customers cannot inspect any owner data
+      clearAdminCache();
       // Clear any active Admin Google session on this phone so customers cannot access owner data
+      await nativeGoogleSignOut();
       if (auth.currentUser) {
         await signOut(auth).catch(() => {});
       }

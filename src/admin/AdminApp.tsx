@@ -5,6 +5,8 @@ import {
   ArrowLeftRight,
   Banknote,
   BarChart3,
+  Bell,
+  BellOff,
   BellRing,
   Image as ImageIcon,
   Layers,
@@ -20,8 +22,16 @@ import {
 } from 'lucide-react';
 import { OfflineBanner } from '../components/OfflineBanner';
 import { Toast, type ToastMessage } from '../components/Toast';
+import {
+  type AdminNotificationPermission,
+  bindAdminNotificationTap,
+  getAdminNotificationPermission,
+  requestAdminNotificationPermission,
+  sendAdminTransactionNotification,
+} from '../lib/adminNotifications';
 import { playNotificationChime, toBnDigits } from '../lib/bn';
-import { CACHE_KEYS, readCache } from '../lib/cache';
+import { ADMIN_CACHE_KEYS, CACHE_KEYS, clearAdminCache, readCache } from '../lib/cache';
+import { nativeGoogleSignOut } from '../lib/nativeAuth';
 import {
   BOOTSTRAPPED_ADMIN_EMAIL,
   BRAND_ASSETS,
@@ -122,13 +132,26 @@ export const AdminApp: React.FC<AdminAppProps> = ({ pathname, navigate, onResetM
   const [messages, setMessages] = useState<CustomerMessage[]>(
     () => readCache<CustomerMessage[]>(CACHE_KEYS.messages) || []
   );
-  const [transactions, setTransactions] = useState<TransactionRecord[]>([]);
-  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
-  const [admins, setAdmins] = useState<AdminUser[]>([]);
+  const [transactions, setTransactions] = useState<TransactionRecord[]>(
+    () => readCache<TransactionRecord[]>(ADMIN_CACHE_KEYS.transactions) || []
+  );
+  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>(
+    () => readCache<AuditLogEntry[]>(ADMIN_CACHE_KEYS.auditLogs) || []
+  );
+  const [admins, setAdmins] = useState<AdminUser[]>(
+    () => readCache<AdminUser[]>(ADMIN_CACHE_KEYS.admins) || []
+  );
 
   const [selectedTx, setSelectedTx] = useState<TransactionRecord | null>(null);
   const [toast, setToast] = useState<ToastMessage | null>(null);
-  const knownPendingIds = useRef<Set<string>>(new Set());
+  const [notifPerm, setNotifPerm] = useState<AdminNotificationPermission>('prompt');
+  const knownPendingIds = useRef<Set<string>>(
+    new Set(
+      (readCache<TransactionRecord[]>(ADMIN_CACHE_KEYS.transactions) || [])
+        .filter((tx) => !(TERMINAL_STATUSES as readonly string[]).includes(tx.status))
+        .map((tx) => tx.transactionId)
+    )
+  );
   const firstSnapshotDone = useRef(false);
   const soundEnabledRef = useRef(true);
   soundEnabledRef.current = settings?.soundEnabled !== false;
@@ -199,6 +222,28 @@ export const AdminApp: React.FC<AdminAppProps> = ({ pathname, navigate, onResetM
     }
   }, [authReady, isAuthorized, pathname]);
 
+  // Admin-only notification permission & tap-to-open listener (NEVER runs in Customer View)
+  useEffect(() => {
+    if (!authReady || !isAuthorized) return;
+    let active = true;
+    void getAdminNotificationPermission().then((p) => {
+      if (!active) return;
+      setNotifPerm(p);
+      if (p === 'prompt') {
+        void requestAdminNotificationPermission().then((next) => {
+          if (active) setNotifPerm(next);
+        });
+      }
+    });
+    const unbind = bindAdminNotificationTap((route) => {
+      navigate(route);
+    });
+    return () => {
+      active = false;
+      unbind();
+    };
+  }, [authReady, isAuthorized, navigate]);
+
   // Real-time Firestore listeners (only after auth & role confirmed!)
   useEffect(() => {
     if (!authReady || !isAuthorized || !user) return;
@@ -215,12 +260,12 @@ export const AdminApp: React.FC<AdminAppProps> = ({ pathname, navigate, onResetM
       subscribeAdmins(setAdmins),
       subscribeTransactions((items) => {
         setTransactions(items);
-        // Deduplicated real-time new request sound + toast notification
+        // Deduplicated real-time new request sound + toast + native Android notification
         const pendingItems = items.filter(
           (tx) => !(TERMINAL_STATUSES as readonly string[]).includes(tx.status)
         );
         if (!firstSnapshotDone.current) {
-          knownPendingIds.current = new Set(pendingItems.map((tx) => tx.transactionId));
+          pendingItems.forEach((tx) => knownPendingIds.current.add(tx.transactionId));
           firstSnapshotDone.current = true;
           return;
         }
@@ -236,11 +281,14 @@ export const AdminApp: React.FC<AdminAppProps> = ({ pathname, navigate, onResetM
           showToast(
             `নতুন ${latest.serviceTypeLabelBn} অনুরোধ: ${latest.providerNameBn}`
           );
+          newlyArrived.slice(0, 3).forEach((tx) => {
+            void sendAdminTransactionNotification(tx, () => navigate('/admin/requests'));
+          });
         }
       }),
     ];
     return () => unsubs.forEach((u) => u());
-  }, [authReady, isAuthorized, user]);
+  }, [authReady, isAuthorized, user, navigate]);
 
   const pendingCount = useMemo(
     () =>
@@ -251,7 +299,12 @@ export const AdminApp: React.FC<AdminAppProps> = ({ pathname, navigate, onResetM
   );
 
   const handleSignOut = async () => {
+    clearAdminCache();
+    await nativeGoogleSignOut();
     await signOut(auth);
+    setTransactions([]);
+    setAuditLogs([]);
+    setAdmins([]);
     firstSnapshotDone.current = false;
     knownPendingIds.current.clear();
     navigate('/admin/login', true);
@@ -532,6 +585,36 @@ export const AdminApp: React.FC<AdminAppProps> = ({ pathname, navigate, onResetM
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            {notifPerm !== 'unsupported' && (
+              <button
+                type="button"
+                onClick={async () => {
+                  const next = await requestAdminNotificationPermission();
+                  setNotifPerm(next);
+                  if (next === 'granted') {
+                    showToast('অ্যাডমিন নোটিফিকেশন চালু আছে।');
+                  } else if (next === 'denied') {
+                    showToast(
+                      'ফোনের Settings → Apps → রুবাইয়া সেবা → Notifications থেকে অনুমতি চালু করুন।',
+                      'error'
+                    );
+                  }
+                }}
+                aria-label="নোটিফিকেশন সেটিংস"
+                title={notifPerm === 'granted' ? 'নোটিফিকেশন চালু আছে' : 'নোটিফিকেশন চালু করুন'}
+                className={`w-10 h-10 rounded-xl flex items-center justify-center transition-colors shrink-0 ${
+                  notifPerm === 'granted'
+                    ? 'bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                    : 'bg-amber-50 text-amber-800 hover:bg-amber-100 border border-amber-200'
+                }`}
+              >
+                {notifPerm === 'granted' ? (
+                  <Bell className="w-4 h-4" />
+                ) : (
+                  <BellOff className="w-4 h-4" />
+                )}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => navigate('/admin/requests')}

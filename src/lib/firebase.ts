@@ -128,6 +128,9 @@ export function getFriendlyBnError(error: unknown): string {
   if (msg.includes('CASHOUT_CONFIRM_REQUIRED')) {
     return 'ক্যাশ আউট অনুমোদনের আগে পেমেন্ট যাচাই ও নগদ টাকা প্রদানের নিশ্চয়তা টিক চিহ্ন দিন।';
   }
+  if (msg.includes('INVALID_HUB_KEY')) {
+    return 'লোকাল LAN পেয়ারিং কোড (Key) সঠিক নয়। সেটিংস থেকে সঠিক কোড দিন।';
+  }
   if (msg.includes('permission-denied') || msg.includes('Missing or insufficient permissions')) {
     return 'অনুমতিজনিত ত্রুটি হয়েছে। তথ্য যাচাই করুন অথবা অ্যাডমিন সেশন পুনরায় লগইন করুন।';
   }

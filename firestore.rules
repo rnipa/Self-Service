@@ -432,19 +432,30 @@ service cloud.firestore {
       allow create: if isValidId(txId)
         && isValidTransactionShape(incoming())
         && incoming().transactionId == txId
-        && incoming().status == 'PENDING'
-        && incoming().cashDeliveryConfirmed == false
-        && incoming().paymentVerifiedManually == false
-        && !('adminUid' in incoming())
-        && !('adminEmail' in incoming())
-        && !('completedAt' in incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && isKioskLockIdle()
-        && isAtomicCustomerLockMatch(txId, incoming())
         && (
-          (incoming().serviceCategory == 'CASHOUT' && isValidCashOutPricing(incoming())) ||
-          (incoming().serviceCategory != 'CASHOUT' && isValidStandardServicePricing(incoming()))
+          (isAdmin()
+            && incoming().adminUid == request.auth.uid
+            && (
+              incoming().status != 'SUCCESS' ||
+              incoming().serviceCategory != 'CASHOUT' ||
+              (incoming().cashDeliveryConfirmed == true && incoming().paymentVerifiedManually == true)
+            )
+          ) ||
+          (incoming().status == 'PENDING'
+            && incoming().cashDeliveryConfirmed == false
+            && incoming().paymentVerifiedManually == false
+            && !('adminUid' in incoming())
+            && !('adminEmail' in incoming())
+            && !('completedAt' in incoming())
+            && isKioskLockIdle()
+            && isAtomicCustomerLockMatch(txId, incoming())
+            && (
+              (incoming().serviceCategory == 'CASHOUT' && isValidCashOutPricing(incoming())) ||
+              (incoming().serviceCategory != 'CASHOUT' && isValidStandardServicePricing(incoming()))
+            )
+          )
         );
       allow update: if isValidId(txId)
         && isAdmin()

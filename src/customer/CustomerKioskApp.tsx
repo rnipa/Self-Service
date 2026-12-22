@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Banknote, Lock, Maximize2, Minimize2, Megaphone, MonitorPlay, Smartphone, Wallet } from 'lucide-react';
 import { KioskUnlockModal } from '../components/KioskUnlockModal';
 import { OfflineBanner } from '../components/OfflineBanner';
@@ -7,8 +7,14 @@ import { PWAInstallButton } from '../components/PWAInstallButton';
 import { useWakeLock } from '../hooks/useWakeLock';
 import { formatBdtBn, toDate } from '../lib/bn';
 import { BRAND_ASSETS, DEFAULT_APP_NAME, DEFAULT_BUSINESS_NAME } from '../lib/constants';
-import { CACHE_KEYS, readCache } from '../lib/cache';
+import { CACHE_KEYS, readCache, writeCache } from '../lib/cache';
 import { setKioskModeLocked } from '../lib/kioskLock';
+import {
+  getLanConfig,
+  LAN_CONFIG_CHANGED_EVENT,
+  lanKioskStatusToActive,
+  subscribeLanEvents,
+} from '../lib/lanSync';
 import {
   subscribeActiveKioskStatus,
   subscribeAnnouncements,
@@ -32,6 +38,7 @@ import type {
 import { BannerSlider } from './BannerSlider';
 import { CashOutFlowModal } from './CashOutFlowModal';
 import { FullScreenAdOverlay } from './FullScreenAdOverlay';
+import { FunLoadingCartoon } from './FunLoadingCartoon';
 import { KioskStatusScreen } from './KioskStatusScreen';
 import { ServiceFlowModal } from './ServiceFlowModal';
 
@@ -129,6 +136,69 @@ export const CustomerKioskApp: React.FC<CustomerKioskAppProps> = ({ onExitKiosk 
     return () => document.removeEventListener('fullscreenchange', onFsChange);
   }, []);
 
+  const lanConnectedRef = useRef(false);
+  const [lanConfig, setLanConfig] = useState(() => getLanConfig());
+
+  useEffect(() => {
+    const onLanCfg = () => setLanConfig(getLanConfig());
+    window.addEventListener(LAN_CONFIG_CHANGED_EVENT, onLanCfg);
+    return () => window.removeEventListener(LAN_CONFIG_CHANGED_EVENT, onLanCfg);
+  }, []);
+
+  // Local Wi-Fi router (LAN) real-time SSE stream for < 10ms zero-internet sync
+  useEffect(() => {
+    if (!lanConfig.enabled || !lanConfig.hubUrl) {
+      lanConnectedRef.current = false;
+      return;
+    }
+    const unsub = subscribeLanEvents(lanConfig, {
+      isAdmin: false,
+      onConnectionChange: (connected) => {
+        lanConnectedRef.current = connected;
+      },
+      onState: (state) => {
+        setKioskStatus(lanKioskStatusToActive(state.kioskStatus));
+        const cat = state.catalog;
+        if (cat) {
+          if (cat.settings) {
+            setSettings(cat.settings as AppSettings);
+            writeCache(CACHE_KEYS.settings, cat.settings);
+          }
+          if (Array.isArray(cat.services) && cat.services.length > 0) {
+            setServices(cat.services as ServiceProvider[]);
+            writeCache(CACHE_KEYS.services, cat.services);
+            setLoading(false);
+          }
+          if (Array.isArray(cat.cashOutSettings) && cat.cashOutSettings.length > 0) {
+            setCashOutSettings(cat.cashOutSettings as CashOutSetting[]);
+            writeCache(CACHE_KEYS.cashOutSettings, cat.cashOutSettings);
+            setLoading(false);
+          }
+          if (Array.isArray(cat.qrCodes) && cat.qrCodes.length > 0) {
+            setQrCodes(cat.qrCodes as StaticQRCode[]);
+            writeCache(CACHE_KEYS.qrCodes, cat.qrCodes);
+          }
+          if (Array.isArray(cat.banners) && cat.banners.length > 0) {
+            setBanners(cat.banners as PromotionalBanner[]);
+            writeCache(CACHE_KEYS.banners, cat.banners);
+          }
+          if (Array.isArray(cat.announcements)) {
+            setAnnouncements(cat.announcements as Announcement[]);
+            writeCache(CACHE_KEYS.announcements, cat.announcements);
+          }
+          if (Array.isArray(cat.messages)) {
+            setMessages(cat.messages as CustomerMessage[]);
+            writeCache(CACHE_KEYS.messages, cat.messages);
+          }
+        }
+      },
+    });
+    return () => {
+      lanConnectedRef.current = false;
+      unsub();
+    };
+  }, [lanConfig]);
+
   useEffect(() => {
     let loadedCount = 0;
     const markLoaded = () => {
@@ -145,7 +215,12 @@ export const CustomerKioskApp: React.FC<CustomerKioskAppProps> = ({ onExitKiosk 
       subscribeBanners(setBanners, safeErr),
       subscribeAnnouncements(setAnnouncements, safeErr),
       subscribeCustomerMessages(setMessages, safeErr),
-      subscribeActiveKioskStatus(setKioskStatus, safeErr),
+      subscribeActiveKioskStatus((s) => {
+        // When live LAN Hub SSE is connected, prioritize instant LAN state over slower cloud state
+        if (!lanConnectedRef.current) {
+          setKioskStatus(s);
+        }
+      }, safeErr),
     ];
 
     return () => unsubs.forEach((u) => u());
@@ -448,13 +523,14 @@ export const CustomerKioskApp: React.FC<CustomerKioskAppProps> = ({ onExitKiosk 
         />
 
         {loading ? (
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
-            {[1, 2, 3, 4, 5, 6].map((n) => (
-              <div
-                key={n}
-                className="h-32 rounded-3xl bg-white border border-emerald-900/5 animate-pulse"
-              />
-            ))}
+          <div className="rounded-3xl bg-gradient-to-br from-[#022c22] via-[#064e3b] to-[#047857] text-white p-8 sm:p-10 text-center shadow-lg space-y-3">
+            <FunLoadingCartoon sceneId="scooter-express" size="md" />
+            <h2 className="text-xl sm:text-2xl font-extrabold">
+              আপনার সেবাসমূহ উড়ে আসছে...
+            </h2>
+            <p className="text-sm text-emerald-100/90">
+              এক সেকেন্ড অপেক্ষা করুন, মেনু সাজিয়ে নিচ্ছি।
+            </p>
           </div>
         ) : activeServices.length === 0 && enabledCashOut.length === 0 ? (
           <div className="rounded-3xl bg-white border border-emerald-900/10 p-10 text-center shadow-xs">

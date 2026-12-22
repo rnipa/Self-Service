@@ -179,13 +179,13 @@ jobs:
           if "android:usesCleartextTraffic" in manifest:
               manifest = re.sub(
                   r'android:usesCleartextTraffic="[^"]*"',
-                  'android:usesCleartextTraffic="false"',
+                  'android:usesCleartextTraffic="true"',
                   manifest,
               )
           else:
               manifest = manifest.replace(
                   "<application",
-                  '<application\n        android:usesCleartextTraffic="false"',
+                  '<application\n        android:usesCleartextTraffic="true"',
                   1,
               )
 

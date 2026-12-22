@@ -26,7 +26,7 @@ export const ADMIN_CACHE_KEYS = {
   auditLogs: `${ADMIN_CACHE_PREFIX}audit_logs`,
 } as const;
 
-function sanitizeForJson(value: unknown): unknown {
+export function sanitizeForJson(value: unknown): unknown {
   if (value === null || value === undefined) return value;
   if (typeof value === 'object') {
     const maybeTs = value as { toDate?: () => Date };

@@ -23,6 +23,14 @@ import {
 import { ADMIN_CACHE_KEYS, CACHE_KEYS, readCache, writeCache } from './cache';
 import { TERMINAL_STATUSES } from './constants';
 import { db, handleFirestoreError, OperationType } from './firebase';
+import {
+  isLanActive,
+  lanDeleteTransaction,
+  lanForceUnlock,
+  LanNetworkError,
+  lanSubmitTransaction,
+  lanTransitionTransaction,
+} from './lanSync';
 import type {
   ActiveKioskStatus,
   AdminUser,
@@ -248,6 +256,49 @@ export async function submitCustomerTransaction(
   const cleanMobile = normalizeMobile(payload.mobileNumber);
   const wholeAmount = Math.floor(payload.amount);
   const txId = generateTransactionId(payload.kind === 'CASHOUT' ? 'CO' : 'RP');
+
+  // Hybrid LAN-first submission (< 10ms over local Wi-Fi router, works with zero internet)
+  if (isLanActive()) {
+    try {
+      if (payload.kind === 'CASHOUT') {
+        await lanSubmitTransaction({
+          kind: 'CASHOUT',
+          transactionId: txId,
+          providerId: payload.setting.providerId,
+          providerNameBn: payload.setting.providerNameBn,
+          providerColor: payload.setting.brandColor,
+          mobileNumber: cleanMobile,
+          amount: wholeAmount,
+          chargePerThousand: payload.setting.chargePerThousand,
+          roundingMethod: payload.setting.roundingMethod,
+          sessionToken: payload.sessionToken.slice(0, 100),
+        });
+      } else {
+        await lanSubmitTransaction({
+          kind: 'STANDARD',
+          transactionId: txId,
+          serviceCategory: payload.provider.category,
+          serviceTypeId: payload.provider.serviceTypeId,
+          serviceTypeLabelBn: payload.provider.serviceTypeLabelBn,
+          providerId: payload.provider.id,
+          providerNameBn: payload.provider.nameBn,
+          providerColor: payload.provider.brandColor,
+          mobileNumber: cleanMobile,
+          amount: wholeAmount,
+          sessionToken: payload.sessionToken.slice(0, 100),
+        });
+      }
+      return txId;
+    } catch (lanErr) {
+      if (lanErr instanceof Error && lanErr.message === 'KIOSK_BUSY') {
+        throw lanErr;
+      }
+      if (!(lanErr instanceof LanNetworkError)) {
+        throw lanErr;
+      }
+      // Hub unreachable — fall back seamlessly to Firebase Firestore
+    }
+  }
 
   try {
     await runTransaction(db, async (tx) => {
@@ -481,6 +532,33 @@ export interface TransitionParams {
 export async function transitionTransactionStatus(params: TransitionParams): Promise<void> {
   const isTerminal = (TERMINAL_STATUSES as readonly string[]).includes(params.newStatus);
 
+  // Hybrid LAN-first transition (< 10ms; auto-backup syncs to Firestore when online)
+  if (isLanActive()) {
+    try {
+      await lanTransitionTransaction({
+        transactionId: params.transactionId,
+        newStatus: params.newStatus,
+        adminUid: params.adminUid,
+        adminEmail: params.adminEmail,
+        externalRef: params.externalRef,
+        rejectReason: params.rejectReason,
+        cashDeliveryConfirmed: params.cashDeliveryConfirmed,
+        paymentVerifiedManually: params.paymentVerifiedManually,
+      });
+      return;
+    } catch (lanErr) {
+      if (
+        lanErr instanceof Error &&
+        (lanErr.message === 'ALREADY_TERMINAL' ||
+          lanErr.message === 'CASHOUT_CONFIRM_REQUIRED' ||
+          lanErr.message === 'INVALID_HUB_KEY')
+      ) {
+        throw lanErr;
+      }
+      // NOT_FOUND (originated in Firestore) or LanNetworkError -> fall back to Firestore
+    }
+  }
+
   try {
     await runTransaction(db, async (tx) => {
       const txRef = doc(db, 'transactions', params.transactionId);
@@ -600,6 +678,18 @@ export async function deleteTransaction(
   adminUid: string,
   adminEmail: string
 ): Promise<void> {
+  if (isLanActive()) {
+    try {
+      await lanDeleteTransaction(transactionId);
+      return;
+    } catch (lanErr) {
+      if (lanErr instanceof Error && lanErr.message === 'INVALID_HUB_KEY') {
+        throw lanErr;
+      }
+      // Hub unreachable — fall back to Firestore
+    }
+  }
+
   try {
     await runTransaction(db, async (tx) => {
       const txRef = doc(db, 'transactions', transactionId);
@@ -924,6 +1014,19 @@ export async function saveAppSettings(
 }
 
 export async function forceUnlockKiosk(adminUid: string, adminEmail: string): Promise<void> {
+  let lanUnlocked = false;
+  if (isLanActive()) {
+    try {
+      await lanForceUnlock();
+      lanUnlocked = true;
+    } catch (lanErr) {
+      if (lanErr instanceof Error && lanErr.message === 'INVALID_HUB_KEY') {
+        throw lanErr;
+      }
+      // fall through to Firestore unlock
+    }
+  }
+
   try {
     const batch = writeBatch(db);
     const now = serverTimestamp();
@@ -960,6 +1063,10 @@ export async function forceUnlockKiosk(adminUid: string, adminEmail: string): Pr
     });
     await batch.commit();
   } catch (error) {
+    if (lanUnlocked) {
+      // Local LAN Hub already unlocked cleanly even though internet/Firestore is offline
+      return;
+    }
     handleFirestoreError(error, OperationType.WRITE, 'system_state/kiosk_lock');
   }
 }

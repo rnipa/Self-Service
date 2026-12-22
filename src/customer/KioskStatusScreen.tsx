@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import confetti from 'canvas-confetti';
-import { CheckCircle2, Clock, Home, XCircle } from 'lucide-react';
+import { CheckCircle2, Home, XCircle } from 'lucide-react';
 import { ProviderLogo } from '../components/ProviderLogo';
 import { formatBdtBn, formatWholeTaka } from '../lib/bn';
 import { STATUS_LABELS_BN } from '../lib/constants';
 import type { ActiveKioskStatus, CustomerMessage } from '../lib/types';
+import { FUN_LOADING_SCENES, FunLoadingCartoon } from './FunLoadingCartoon';
 
 interface KioskStatusScreenProps {
   status: ActiveKioskStatus;
@@ -59,6 +60,13 @@ export const KioskStatusScreen: React.FC<KioskStatusScreenProps> = ({
   const effectiveThankYou =
     thankYouList.length > 0 ? thankYouList : DEFAULT_THANK_YOU;
 
+  const [sceneIndex, setSceneIndex] = useState(() => {
+    const hash = Array.from(status.transactionId || '0').reduce(
+      (acc, ch) => acc + ch.charCodeAt(0),
+      0
+    );
+    return hash % FUN_LOADING_SCENES.length;
+  });
   const [msgIndex, setMsgIndex] = useState(0);
   const [countdown, setCountdown] = useState(autoReturnSeconds);
   const [thankYouText] = useState(() => {
@@ -70,14 +78,26 @@ export const KioskStatusScreen: React.FC<KioskStatusScreenProps> = ({
     return effectiveThankYou[hash % effectiveThankYou.length];
   });
 
-  // Rotate processing status text (no fake percentage!)
+  // Rotate playful cartoon scenes & processing copy (no fake percentage!)
   useEffect(() => {
     if (isTerminal) return;
     const interval = window.setInterval(() => {
+      setSceneIndex((prev) => (prev + 1) % FUN_LOADING_SCENES.length);
       setMsgIndex((prev) => (prev + 1) % effectiveProcessing.length);
-    }, 3500);
+    }, 4500);
     return () => window.clearInterval(interval);
   }, [isTerminal, effectiveProcessing.length]);
+
+  const currentScene = FUN_LOADING_SCENES[sceneIndex % FUN_LOADING_SCENES.length];
+  const hasCustomProcessing = processingList.length > 0;
+  const sublineText = hasCustomProcessing
+    ? effectiveProcessing[msgIndex % effectiveProcessing.length]
+    : currentScene.sublineBn;
+
+  const handleNextCartoon = () => {
+    setSceneIndex((prev) => (prev + 1) % FUN_LOADING_SCENES.length);
+    setMsgIndex((prev) => (prev + 1) % effectiveProcessing.length);
+  };
 
   // Tasteful green confetti strictly on SUCCESS
   useEffect(() => {
@@ -261,30 +281,41 @@ export const KioskStatusScreen: React.FC<KioskStatusScreenProps> = ({
         style={{ animationDelay: '0.9s' }}
       />
 
-      <div className="relative z-10 w-full max-w-lg rounded-[2rem] bg-white/10 border border-white/20 backdrop-blur-md p-7 sm:p-9 text-center shadow-2xl">
-        {/* Animated ring */}
-        <div className="relative mx-auto w-24 h-24 mb-6 flex items-center justify-center">
-          <div className="absolute inset-0 rounded-full border-4 border-emerald-300/25" />
-          <div className="absolute inset-0 rounded-full border-4 border-transparent border-t-emerald-200 animate-spin" />
-          <div className="w-16 h-16 rounded-full bg-emerald-500/30 flex items-center justify-center">
-            <Clock className="w-8 h-8 text-emerald-100" />
-          </div>
-        </div>
+      <div className="relative z-10 w-full max-w-lg rounded-[2rem] bg-white/10 border border-white/20 backdrop-blur-md p-6 sm:p-8 text-center shadow-2xl">
+        {/* Interactive playful cartoon stage (tap to see next cartoon!) */}
+        <button
+          type="button"
+          onClick={handleNextCartoon}
+          aria-label="পরবর্তী কার্টুন দেখুন"
+          className="w-full rounded-3xl bg-white/10 hover:bg-white/15 active:scale-[0.98] transition-all py-3 px-2 mb-5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-200 cursor-pointer"
+        >
+          <FunLoadingCartoon sceneId={currentScene.id} />
+          <span className="mt-1 block text-xs font-medium text-emerald-100/80">
+            অন্য কার্টুন দেখতে ট্যাপ করুন ({formatWholeTaka(sceneIndex + 1)}/{formatWholeTaka(FUN_LOADING_SCENES.length)})
+          </span>
+        </button>
 
-        <p className="text-xs font-semibold text-emerald-200 tracking-wide mb-2">
+        <p className="text-xs font-semibold text-emerald-200 tracking-wide mb-1.5">
           {STATUS_LABELS_BN[status.status] || 'প্রক্রিয়াধীন'}
         </p>
 
         <h1
-          key={msgIndex}
-          className="text-2xl sm:text-3xl font-bold text-white leading-snug min-h-[4rem] flex items-center justify-center animate-fade-up text-balance"
+          key={currentScene.id}
+          className="text-xl sm:text-2xl font-extrabold text-white leading-snug min-h-[3.75rem] flex items-center justify-center animate-fade-up text-balance"
         >
-          {effectiveProcessing[msgIndex % effectiveProcessing.length]}
+          {currentScene.headlineBn}
         </h1>
+
+        <p
+          key={`${currentScene.id}-${msgIndex}`}
+          className="mt-1.5 text-sm font-medium text-emerald-100/90 animate-fade-up"
+        >
+          {sublineText}
+        </p>
 
         {/* Indeterminate animated bar (honest — no fake %) */}
         <div className="mt-5 h-2 w-full rounded-full bg-white/15 overflow-hidden">
-          <div className="h-full w-1/2 rounded-full bg-gradient-to-r from-emerald-200 via-white to-emerald-200 animate-indeterminate" />
+          <div className="h-full w-1/2 rounded-full bg-gradient-to-r from-emerald-200 via-amber-200 to-emerald-200 animate-indeterminate" />
         </div>
 
         {/* Summary card */}

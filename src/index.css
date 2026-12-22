@@ -126,13 +126,301 @@
   animation-fill-mode: forwards;
 }
 
+/* Playful customer loading cartoon animations (compositor-only: transform & opacity) */
+@keyframes cartoon-run-bob {
+  0%, 100% {
+    transform: translateY(0px) rotate(-2deg);
+  }
+  50% {
+    transform: translateY(-9px) rotate(2deg);
+  }
+}
+
+@keyframes cartoon-leg-a {
+  0%, 100% {
+    transform: rotate(-32deg);
+  }
+  50% {
+    transform: rotate(34deg);
+  }
+}
+
+@keyframes cartoon-leg-b {
+  0%, 100% {
+    transform: rotate(34deg);
+  }
+  50% {
+    transform: rotate(-32deg);
+  }
+}
+
+@keyframes cartoon-speed-line {
+  0% {
+    transform: translateX(18px);
+    opacity: 0;
+  }
+  30% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translateX(-44px);
+    opacity: 0;
+  }
+}
+
+@keyframes cartoon-dust-puff {
+  0% {
+    transform: translate(0px, 0px) scale(0.5);
+    opacity: 0.85;
+  }
+  100% {
+    transform: translate(-34px, -12px) scale(1.45);
+    opacity: 0;
+  }
+}
+
+@keyframes cartoon-coin-float {
+  0%, 100% {
+    transform: translateY(0px) rotate(0deg);
+  }
+  50% {
+    transform: translateY(-10px) rotate(16deg);
+  }
+}
+
+@keyframes cartoon-rocket-bob {
+  0%, 100% {
+    transform: translateY(3px) rotate(-4deg);
+  }
+  50% {
+    transform: translateY(-10px) rotate(2deg);
+  }
+}
+
+@keyframes cartoon-flame-flicker {
+  0%, 100% {
+    transform: scaleY(0.88) scaleX(0.95);
+    opacity: 0.95;
+  }
+  50% {
+    transform: scaleY(1.22) scaleX(1.06);
+    opacity: 1;
+  }
+}
+
+@keyframes cartoon-bill-fly {
+  0% {
+    transform: translate(0px, 0px) rotate(-10deg);
+    opacity: 0;
+  }
+  20% {
+    opacity: 1;
+  }
+  80% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate(34px, -38px) rotate(28deg);
+    opacity: 0;
+  }
+}
+
+@keyframes cartoon-bill-fly-left {
+  0% {
+    transform: translate(0px, 0px) rotate(10deg);
+    opacity: 0;
+  }
+  20% {
+    opacity: 1;
+  }
+  80% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate(-32px, -34px) rotate(-26deg);
+    opacity: 0;
+  }
+}
+
+@keyframes cartoon-scooter-bounce {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-5px);
+  }
+}
+
+@keyframes cartoon-wheel-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes cartoon-steam-rise {
+  0% {
+    transform: translateY(4px) scale(0.85);
+    opacity: 0;
+  }
+  40% {
+    opacity: 0.85;
+  }
+  100% {
+    transform: translateY(-20px) scale(1.18);
+    opacity: 0;
+  }
+}
+
+@keyframes cartoon-head-tilt {
+  0%, 100% {
+    transform: rotate(-4deg);
+  }
+  50% {
+    transform: rotate(5deg);
+  }
+}
+
+@keyframes cartoon-sweat-drop {
+  0% {
+    transform: translateY(0px);
+    opacity: 0;
+  }
+  30% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(14px);
+    opacity: 0;
+  }
+}
+
+@keyframes cartoon-pop-in {
+  0% {
+    opacity: 0;
+    transform: scale(0.92) translateY(8px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.animate-cartoon-run {
+  animation: cartoon-run-bob 0.42s ease-in-out infinite;
+}
+
+.animate-cartoon-leg-a {
+  transform-box: fill-box;
+  transform-origin: top center;
+  animation: cartoon-leg-a 0.42s ease-in-out infinite;
+}
+
+.animate-cartoon-leg-b {
+  transform-box: fill-box;
+  transform-origin: top center;
+  animation: cartoon-leg-b 0.42s ease-in-out infinite;
+}
+
+.animate-cartoon-speed {
+  animation: cartoon-speed-line 0.72s linear infinite;
+}
+
+.animate-cartoon-dust {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: cartoon-dust-puff 0.75s ease-out infinite;
+}
+
+.animate-cartoon-coin {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: cartoon-coin-float 1.8s ease-in-out infinite;
+}
+
+.animate-cartoon-rocket {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: cartoon-rocket-bob 1.2s ease-in-out infinite;
+}
+
+.animate-cartoon-flame {
+  transform-box: fill-box;
+  transform-origin: top center;
+  animation: cartoon-flame-flicker 0.18s ease-in-out infinite;
+}
+
+.animate-cartoon-bill-r {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: cartoon-bill-fly 1.5s ease-out infinite;
+}
+
+.animate-cartoon-bill-l {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: cartoon-bill-fly-left 1.65s ease-out infinite;
+}
+
+.animate-cartoon-scooter {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: cartoon-scooter-bounce 0.34s ease-in-out infinite;
+}
+
+.animate-cartoon-wheel {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: cartoon-wheel-spin 0.45s linear infinite;
+}
+
+.animate-cartoon-steam {
+  transform-box: fill-box;
+  transform-origin: bottom center;
+  animation: cartoon-steam-rise 2.1s ease-out infinite;
+}
+
+.animate-cartoon-tilt {
+  transform-box: fill-box;
+  transform-origin: bottom center;
+  animation: cartoon-head-tilt 2s ease-in-out infinite;
+}
+
+.animate-cartoon-sweat {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: cartoon-sweat-drop 1.4s ease-in infinite;
+}
+
+.animate-cartoon-pop {
+  animation: cartoon-pop-in 0.34s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-marquee,
   .animate-float-soft,
   .animate-pulse-ring,
   .animate-indeterminate,
   .animate-fade-up,
-  .animate-ad-progress {
+  .animate-ad-progress,
+  .animate-cartoon-run,
+  .animate-cartoon-leg-a,
+  .animate-cartoon-leg-b,
+  .animate-cartoon-speed,
+  .animate-cartoon-dust,
+  .animate-cartoon-coin,
+  .animate-cartoon-rocket,
+  .animate-cartoon-flame,
+  .animate-cartoon-bill-r,
+  .animate-cartoon-bill-l,
+  .animate-cartoon-scooter,
+  .animate-cartoon-wheel,
+  .animate-cartoon-steam,
+  .animate-cartoon-tilt,
+  .animate-cartoon-sweat,
+  .animate-cartoon-pop {
     animation: none !important;
   }
 }

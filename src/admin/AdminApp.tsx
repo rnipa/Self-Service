@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, sendEmailVerification, signOut, type User } from 'firebase/auth';
 import { doc, getDoc, getDocFromCache } from 'firebase/firestore';
 import {
@@ -18,6 +18,8 @@ import {
   QrCode,
   Settings,
   UserCircle2,
+  Wifi,
+  WifiOff,
   X,
 } from 'lucide-react';
 import { OfflineBanner } from '../components/OfflineBanner';
@@ -29,9 +31,19 @@ import {
   requestAdminNotificationPermission,
   sendAdminTransactionNotification,
 } from '../lib/adminNotifications';
-import { playNotificationChime, toBnDigits } from '../lib/bn';
-import { ADMIN_CACHE_KEYS, CACHE_KEYS, clearAdminCache, readCache } from '../lib/cache';
+import { playNotificationChime, toBnDigits, toDate } from '../lib/bn';
+import { ADMIN_CACHE_KEYS, CACHE_KEYS, clearAdminCache, readCache, sanitizeForJson, writeCache } from '../lib/cache';
 import { nativeGoogleSignOut } from '../lib/nativeAuth';
+import {
+  checkLanHealth,
+  getLanConfig,
+  LAN_CONFIG_CHANGED_EVENT,
+  LAN_DIRTY_EVENT,
+  lanSyncCatalog,
+  lanTxToRecord,
+  runAutoBackupToFirestore,
+  subscribeLanEvents,
+} from '../lib/lanSync';
 import {
   BOOTSTRAPPED_ADMIN_EMAIL,
   BRAND_ASSETS,
@@ -132,9 +144,15 @@ export const AdminApp: React.FC<AdminAppProps> = ({ pathname, navigate, onResetM
   const [messages, setMessages] = useState<CustomerMessage[]>(
     () => readCache<CustomerMessage[]>(CACHE_KEYS.messages) || []
   );
-  const [transactions, setTransactions] = useState<TransactionRecord[]>(
+  const [fsTransactions, setFsTransactions] = useState<TransactionRecord[]>(
     () => readCache<TransactionRecord[]>(ADMIN_CACHE_KEYS.transactions) || []
   );
+  const [lanConfig, setLanConfig] = useState(() => getLanConfig());
+  const [lanConnected, setLanConnected] = useState(false);
+  const [lanLatencyMs, setLanLatencyMs] = useState<number | null>(null);
+  const [lanPendingBackupCount, setLanPendingBackupCount] = useState(0);
+  const [lanTxMap, setLanTxMap] = useState<Record<string, TransactionRecord>>({});
+  const [lanDeletedIds, setLanDeletedIds] = useState<string[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>(
     () => readCache<AuditLogEntry[]>(ADMIN_CACHE_KEYS.auditLogs) || []
   );
@@ -145,6 +163,7 @@ export const AdminApp: React.FC<AdminAppProps> = ({ pathname, navigate, onResetM
   const [selectedTx, setSelectedTx] = useState<TransactionRecord | null>(null);
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const [notifPerm, setNotifPerm] = useState<AdminNotificationPermission>('prompt');
+  const backupInFlightRef = useRef(false);
   const knownPendingIds = useRef<Set<string>>(
     new Set(
       (readCache<TransactionRecord[]>(ADMIN_CACHE_KEYS.transactions) || [])
@@ -156,13 +175,82 @@ export const AdminApp: React.FC<AdminAppProps> = ({ pathname, navigate, onResetM
   const soundEnabledRef = useRef(true);
   soundEnabledRef.current = settings?.soundEnabled !== false;
 
-  const showToast = (text: string, tone: 'success' | 'error' = 'success') => {
+  const showToast = useCallback((text: string, tone: 'success' | 'error' = 'success') => {
     const id = Date.now();
     setToast({ id, text, tone });
     window.setTimeout(() => {
       setToast((prev) => (prev?.id === id ? null : prev));
     }, 3200);
-  };
+  }, []);
+
+  const notifyNewPending = useCallback(
+    (items: TransactionRecord[]) => {
+      const pendingItems = items.filter(
+        (tx) => !(TERMINAL_STATUSES as readonly string[]).includes(tx.status)
+      );
+      if (!firstSnapshotDone.current) {
+        pendingItems.forEach((tx) => knownPendingIds.current.add(tx.transactionId));
+        firstSnapshotDone.current = true;
+        return;
+      }
+      const newlyArrived = pendingItems.filter(
+        (tx) => !knownPendingIds.current.has(tx.transactionId)
+      );
+      if (newlyArrived.length > 0) {
+        newlyArrived.forEach((tx) => knownPendingIds.current.add(tx.transactionId));
+        const latest = newlyArrived[0];
+        if (soundEnabledRef.current) {
+          playNotificationChime();
+        }
+        showToast(`নতুন ${latest.serviceTypeLabelBn} অনুরোধ: ${latest.providerNameBn}`);
+        newlyArrived.slice(0, 3).forEach((tx) => {
+          void sendAdminTransactionNotification(tx, () => navigate('/admin/requests'));
+        });
+      }
+    },
+    [navigate, showToast]
+  );
+
+  // Merge Firestore + Local LAN transactions (deduped by transactionId, newest wins)
+  const transactions = useMemo(() => {
+    const deletedSet = new Set(lanDeletedIds);
+    const map = new Map<string, TransactionRecord>();
+
+    const shouldReplace = (current: TransactionRecord, candidate: TransactionRecord) => {
+      const curTerminal = (TERMINAL_STATUSES as readonly string[]).includes(current.status);
+      const candTerminal = (TERMINAL_STATUSES as readonly string[]).includes(candidate.status);
+      if (candTerminal && !curTerminal) return true;
+      if (curTerminal && !candTerminal) return false;
+      const curMs = toDate(current.updatedAt)?.getTime() || toDate(current.createdAt)?.getTime() || 0;
+      const candMs = toDate(candidate.updatedAt)?.getTime() || toDate(candidate.createdAt)?.getTime() || 0;
+      return candMs >= curMs;
+    };
+
+    for (const tx of fsTransactions) {
+      if (deletedSet.has(tx.transactionId)) continue;
+      map.set(tx.transactionId, tx);
+    }
+    for (const tx of Object.values(lanTxMap)) {
+      if (deletedSet.has(tx.transactionId)) continue;
+      const existing = map.get(tx.transactionId);
+      if (!existing || shouldReplace(existing, tx)) {
+        map.set(tx.transactionId, tx);
+      }
+    }
+
+    return Array.from(map.values()).sort((a, b) => {
+      const aMs = toDate(a.createdAt)?.getTime() || 0;
+      const bMs = toDate(b.createdAt)?.getTime() || 0;
+      return bMs - aMs;
+    });
+  }, [fsTransactions, lanTxMap, lanDeletedIds]);
+
+  // Keep Admin localStorage cache updated with latest merged view
+  useEffect(() => {
+    if (authReady && isAuthorized && transactions.length > 0) {
+      writeCache(ADMIN_CACHE_KEYS.transactions, transactions.slice(0, 200));
+    }
+  }, [authReady, isAuthorized, transactions]);
 
   // Reusable role verification helper (also called after email verification reload)
   const verifyAdminUser = async (u: User | null) => {
@@ -244,6 +332,160 @@ export const AdminApp: React.FC<AdminAppProps> = ({ pathname, navigate, onResetM
     };
   }, [authReady, isAuthorized, navigate]);
 
+  // Listen for live LAN configuration updates from Settings
+  useEffect(() => {
+    const onCfg = () => setLanConfig(getLanConfig());
+    window.addEventListener(LAN_CONFIG_CHANGED_EVENT, onCfg);
+    return () => window.removeEventListener(LAN_CONFIG_CHANGED_EVENT, onCfg);
+  }, []);
+
+  // Triggerable auto-backup from Local LAN Hub -> Firebase Firestore
+  const triggerLanBackup = useCallback(
+    async (manual = false) => {
+      if (!user || !isAuthorized) return;
+      if (!lanConfig.enabled || !lanConfig.hubUrl || !lanConfig.pairingKey) return;
+      if (backupInFlightRef.current) return;
+      backupInFlightRef.current = true;
+      try {
+        const res = await runAutoBackupToFirestore(lanConfig, user.uid, user.email || '');
+        if (res.pendingBackupCount >= 0) {
+          setLanPendingBackupCount(res.pendingBackupCount);
+        }
+        if (manual) {
+          if (res.error === 'INVALID_HUB_KEY') {
+            showToast('লোকাল LAN পেয়ারিং কোড (Key) সঠিক নয়।', 'error');
+          } else if (res.skipped) {
+            showToast('ইন্টারনেট বা লোকাল হাব সংযোগ পাওয়া যায়নি। সংযোগ এলে অটো ব্যাকআপ হবে।', 'error');
+          } else if (res.synced > 0 || res.deleted > 0) {
+            showToast(`ক্লাউডে ব্যাকআপ সম্পন্ন: ${toBnDigits(res.synced + res.deleted)}টি লেনদেন।`);
+          } else if (res.failed > 0) {
+            showToast(`কিছু লেনদেন ব্যাকআপ হয়নি (${toBnDigits(res.failed)}টি), পরে আবার চেষ্টা হবে।`, 'error');
+          } else {
+            showToast('সব লেনদেন ইতিমধ্যেই ক্লাউডে ব্যাকআপ করা আছে।');
+          }
+        }
+      } finally {
+        backupInFlightRef.current = false;
+      }
+    },
+    [user, isAuthorized, lanConfig, showToast]
+  );
+
+  // Real-time Local Wi-Fi Router (LAN) SSE subscription for Admin
+  useEffect(() => {
+    if (!authReady || !isAuthorized || !user || !lanConfig.enabled || !lanConfig.hubUrl) {
+      setLanConnected(false);
+      setLanLatencyMs(null);
+      setLanPendingBackupCount(0);
+      setLanTxMap({});
+      setLanDeletedIds([]);
+      return;
+    }
+
+    const measureLatency = () => {
+      void checkLanHealth(lanConfig).then((res) => {
+        setLanConnected(res.ok);
+        setLanLatencyMs(res.ok ? res.latencyMs : null);
+        if (typeof res.pendingBackupCount === 'number') {
+          setLanPendingBackupCount(res.pendingBackupCount);
+        }
+      });
+    };
+    measureLatency();
+    const healthTimer = window.setInterval(measureLatency, 25000);
+
+    const unsubLan = subscribeLanEvents(lanConfig, {
+      isAdmin: true,
+      onConnectionChange: setLanConnected,
+      onState: (state) => {
+        setLanPendingBackupCount(state.pendingBackupCount || 0);
+        if (Array.isArray(state.transactions)) {
+          const nextMap: Record<string, TransactionRecord> = {};
+          state.transactions.forEach((raw) => {
+            nextMap[raw.transactionId] = lanTxToRecord(raw);
+          });
+          setLanTxMap(nextMap);
+          notifyNewPending(Object.values(nextMap));
+        }
+      },
+      onTransaction: (ev) => {
+        if (ev.action === 'DELETE' && ev.transactionId) {
+          setLanDeletedIds((prev) =>
+            prev.includes(ev.transactionId!) ? prev : [...prev, ev.transactionId!]
+          );
+          setLanTxMap((prev) => {
+            const copy = { ...prev };
+            delete copy[ev.transactionId!];
+            return copy;
+          });
+          return;
+        }
+        if (ev.transaction) {
+          const rec = lanTxToRecord(ev.transaction);
+          setLanDeletedIds((prev) => prev.filter((id) => id !== rec.transactionId));
+          setLanTxMap((prev) => ({ ...prev, [rec.transactionId]: rec }));
+          if (ev.action === 'CREATE') {
+            notifyNewPending([rec]);
+          }
+        }
+      },
+    });
+
+    const backupTimer = window.setInterval(() => {
+      void triggerLanBackup(false);
+    }, 15000);
+    const onOnline = () => void triggerLanBackup(false);
+    const onDirty = () => {
+      window.setTimeout(() => void triggerLanBackup(false), 600);
+    };
+    window.addEventListener('online', onOnline);
+    window.addEventListener(LAN_DIRTY_EVENT, onDirty);
+    void triggerLanBackup(false);
+
+    return () => {
+      window.clearInterval(healthTimer);
+      window.clearInterval(backupTimer);
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener(LAN_DIRTY_EVENT, onDirty);
+      unsubLan();
+    };
+  }, [authReady, isAuthorized, user, lanConfig, notifyNewPending, triggerLanBackup]);
+
+  // Mirror latest catalog snapshot into Local LAN Hub (debounced 2s)
+  useEffect(() => {
+    if (!authReady || !isAuthorized || !lanConfig.enabled || !lanConfig.hubUrl || !lanConfig.pairingKey) {
+      return;
+    }
+    if (services.length === 0 && cashOutSettings.length === 0) return;
+
+    const timer = window.setTimeout(() => {
+      void lanSyncCatalog(lanConfig, {
+        settings: settings ? (sanitizeForJson(settings) as Omit<AppSettings, 'updatedAt'>) : null,
+        services: sanitizeForJson(services) as Array<Omit<ServiceProvider, 'updatedAt'>>,
+        serviceTypes: sanitizeForJson(serviceTypes) as Array<Omit<ServiceType, 'updatedAt'>>,
+        cashOutSettings: sanitizeForJson(cashOutSettings) as Array<Omit<CashOutSetting, 'updatedAt'>>,
+        qrCodes: sanitizeForJson(qrCodes) as Array<Omit<StaticQRCode, 'updatedAt'>>,
+        banners: sanitizeForJson(banners) as Array<Omit<PromotionalBanner, 'updatedAt'>>,
+        announcements: sanitizeForJson(announcements) as Array<Omit<Announcement, 'updatedAt'>>,
+        messages: sanitizeForJson(messages) as Array<Omit<CustomerMessage, 'updatedAt'>>,
+      });
+    }, 2000);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    authReady,
+    isAuthorized,
+    lanConfig,
+    settings,
+    services,
+    serviceTypes,
+    cashOutSettings,
+    qrCodes,
+    banners,
+    announcements,
+    messages,
+  ]);
+
   // Real-time Firestore listeners (only after auth & role confirmed!)
   useEffect(() => {
     if (!authReady || !isAuthorized || !user) return;
@@ -259,36 +501,12 @@ export const AdminApp: React.FC<AdminAppProps> = ({ pathname, navigate, onResetM
       subscribeAuditLogs(setAuditLogs),
       subscribeAdmins(setAdmins),
       subscribeTransactions((items) => {
-        setTransactions(items);
-        // Deduplicated real-time new request sound + toast + native Android notification
-        const pendingItems = items.filter(
-          (tx) => !(TERMINAL_STATUSES as readonly string[]).includes(tx.status)
-        );
-        if (!firstSnapshotDone.current) {
-          pendingItems.forEach((tx) => knownPendingIds.current.add(tx.transactionId));
-          firstSnapshotDone.current = true;
-          return;
-        }
-        const newlyArrived = pendingItems.filter(
-          (tx) => !knownPendingIds.current.has(tx.transactionId)
-        );
-        if (newlyArrived.length > 0) {
-          newlyArrived.forEach((tx) => knownPendingIds.current.add(tx.transactionId));
-          const latest = newlyArrived[0];
-          if (soundEnabledRef.current) {
-            playNotificationChime();
-          }
-          showToast(
-            `নতুন ${latest.serviceTypeLabelBn} অনুরোধ: ${latest.providerNameBn}`
-          );
-          newlyArrived.slice(0, 3).forEach((tx) => {
-            void sendAdminTransactionNotification(tx, () => navigate('/admin/requests'));
-          });
-        }
+        setFsTransactions(items);
+        notifyNewPending(items);
       }),
     ];
     return () => unsubs.forEach((u) => u());
-  }, [authReady, isAuthorized, user, navigate]);
+  }, [authReady, isAuthorized, user, notifyNewPending]);
 
   const pendingCount = useMemo(
     () =>
@@ -302,7 +520,9 @@ export const AdminApp: React.FC<AdminAppProps> = ({ pathname, navigate, onResetM
     clearAdminCache();
     await nativeGoogleSignOut();
     await signOut(auth);
-    setTransactions([]);
+    setFsTransactions([]);
+    setLanTxMap({});
+    setLanDeletedIds([]);
     setAuditLogs([]);
     setAdmins([]);
     firstSnapshotDone.current = false;
@@ -435,6 +655,10 @@ export const AdminApp: React.FC<AdminAppProps> = ({ pathname, navigate, onResetM
             adminUid={adminUid}
             adminEmail={adminEmail}
             onToast={showToast}
+            lanConnected={lanConnected}
+            lanLatencyMs={lanLatencyMs}
+            lanPendingBackupCount={lanPendingBackupCount}
+            onTriggerLanBackup={() => triggerLanBackup(true)}
           />
         );
       case '/admin/profile':
@@ -585,6 +809,36 @@ export const AdminApp: React.FC<AdminAppProps> = ({ pathname, navigate, onResetM
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            {lanConfig.enabled && lanConfig.hubUrl && (
+              <button
+                type="button"
+                onClick={() => navigate('/admin/settings')}
+                title="লোকাল ওয়াইফাই (LAN) ও ক্লাউড ব্যাকআপ স্ট্যাটাস"
+                className={`hidden sm:inline-flex items-center gap-1.5 h-10 px-3 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition-colors ${
+                  lanConnected
+                    ? 'bg-emerald-50 text-emerald-900 border border-emerald-200 hover:bg-emerald-100'
+                    : 'bg-rose-50 text-rose-800 border border-rose-200 hover:bg-rose-100'
+                }`}
+              >
+                {lanConnected ? (
+                  <Wifi className="w-3.5 h-3.5 text-emerald-700" />
+                ) : (
+                  <WifiOff className="w-3.5 h-3.5 text-rose-600" />
+                )}
+                <span>
+                  {lanConnected
+                    ? lanLatencyMs
+                      ? `LAN · ${toBnDigits(lanLatencyMs)} ms`
+                      : 'LAN যুক্ত'
+                    : 'LAN অফলাইন'}
+                </span>
+                {lanPendingBackupCount > 0 && (
+                  <span className="ml-0.5 px-1.5 py-0.5 rounded bg-amber-200 text-amber-950 text-[11px] tabular-nums">
+                    ব্যাকআপ {toBnDigits(lanPendingBackupCount)}
+                  </span>
+                )}
+              </button>
+            )}
             {notifPerm !== 'unsupported' && (
               <button
                 type="button"

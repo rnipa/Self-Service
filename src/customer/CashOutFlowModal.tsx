@@ -114,7 +114,13 @@ export const CashOutFlowModal: React.FC<CashOutFlowModalProps> = ({
       const target = activeField === 'MOBILE' ? mobileInputRef.current : amountInputRef.current;
       target?.focus();
       target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }, 60);
+    }, 80);
+  };
+
+  const handleSwitchToKeypad = () => {
+    mobileInputRef.current?.blur();
+    amountInputRef.current?.blur();
+    setUseNativeKeyboard(false);
   };
 
   const handleNext = (e: React.FormEvent) => {
@@ -171,18 +177,18 @@ export const CashOutFlowModal: React.FC<CashOutFlowModalProps> = ({
     <div className="fixed inset-0 z-50 bg-[#f3f7f4] text-[#0f1f18] flex flex-col">
       {/* Full-Screen Sticky Header */}
       <header
-        className="sticky top-0 z-10 px-4 sm:px-6 h-16 flex items-center justify-between text-white shadow-sm shrink-0"
+        className="sticky top-0 z-10 px-3 sm:px-5 h-14 flex items-center justify-between text-white shadow-sm shrink-0"
         style={{
           background: `linear-gradient(135deg, #022c22 0%, ${setting.brandColor} 145%)`,
         }}
       >
-        <div className="flex items-center gap-3 min-w-0">
+        <div className="flex items-center gap-2.5 min-w-0">
           <button
             type="button"
             onClick={step === 'QR_CONFIRM' ? () => { setError(''); setStep('INPUT'); scrollTopSmooth(); } : onClose}
             disabled={submitting}
             aria-label="পিছনে যান"
-            className="w-10 h-10 rounded-xl bg-white/15 hover:bg-white/25 flex items-center justify-center transition-colors shrink-0 disabled:opacity-50"
+            className="w-9 h-9 rounded-xl bg-white/15 hover:bg-white/25 flex items-center justify-center transition-colors shrink-0 disabled:opacity-50"
           >
             <ArrowLeft className="w-5 h-5" />
           </button>
@@ -194,10 +200,10 @@ export const CashOutFlowModal: React.FC<CashOutFlowModalProps> = ({
             className="ring-2 ring-white/40 shrink-0"
           />
           <div className="min-w-0">
-            <h3 className="text-base sm:text-lg font-extrabold truncate leading-tight">
+            <h3 className="text-sm sm:text-base font-extrabold truncate leading-tight">
               {setting.providerNameBn}
             </h3>
-            <p className="text-xs text-white/85 font-medium truncate leading-tight">
+            <p className="text-[11px] text-white/85 font-medium truncate leading-tight">
               ক্যাশ আউট (স্ট্যাটিক QR)
             </p>
           </div>
@@ -206,7 +212,7 @@ export const CashOutFlowModal: React.FC<CashOutFlowModalProps> = ({
           type="button"
           onClick={onClose}
           disabled={submitting}
-          className="h-9 px-3 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-bold whitespace-nowrap shrink-0 transition-colors disabled:opacity-50"
+          className="h-8 px-2.5 rounded-lg bg-white/15 hover:bg-white/25 text-xs font-bold whitespace-nowrap shrink-0 transition-colors disabled:opacity-50"
         >
           হোম
         </button>
@@ -217,20 +223,24 @@ export const CashOutFlowModal: React.FC<CashOutFlowModalProps> = ({
         ref={scrollContainerRef}
         className="flex-1 overflow-y-auto overscroll-contain"
       >
-        <div className="max-w-lg w-full mx-auto px-4 sm:px-6 py-5 pb-28">
+        <div
+          className={`max-w-lg w-full mx-auto px-3 sm:px-5 py-2.5 sm:py-4 ${
+            useNativeKeyboard ? 'pb-28' : 'pb-6'
+          }`}
+        >
           {step === 'INPUT' ? (
-            <form onSubmit={handleNext} className="space-y-4">
+            <form onSubmit={handleNext} className="space-y-2.5">
               {setting.instructionsBn && (
-                <p className="text-sm text-emerald-900 bg-emerald-50 border border-emerald-200/70 rounded-2xl px-4 py-3 leading-relaxed">
+                <p className="text-xs text-emerald-900 bg-emerald-50 border border-emerald-200/70 rounded-xl px-3 py-2 leading-snug">
                   {setting.instructionsBn}
                 </p>
               )}
 
-              <div className="bg-white rounded-3xl border border-emerald-900/10 p-4 sm:p-5 space-y-4 shadow-xs">
+              <div className="bg-white rounded-2xl border border-emerald-900/10 p-3 sm:p-4 space-y-2.5 shadow-xs">
                 <div>
                   <label
                     htmlFor="cashout-mobile"
-                    className="block text-sm font-bold text-[#0f1f18] mb-1.5"
+                    className="block text-xs font-bold text-[#0f1f18] mb-1"
                   >
                     যে নম্বর থেকে ক্যাশ আউট করবেন
                   </label>
@@ -238,6 +248,8 @@ export const CashOutFlowModal: React.FC<CashOutFlowModalProps> = ({
                     ref={mobileInputRef}
                     id="cashout-mobile"
                     type="tel"
+                    readOnly={!useNativeKeyboard}
+                    tabIndex={useNativeKeyboard ? 0 : -1}
                     inputMode={useNativeKeyboard ? 'numeric' : 'none'}
                     pattern="[0-9]*"
                     lang="en"
@@ -250,26 +262,30 @@ export const CashOutFlowModal: React.FC<CashOutFlowModalProps> = ({
                     value={mobileInput}
                     onFocus={(e) => {
                       setActiveField('MOBILE');
-                      if (useNativeKeyboard) {
-                        window.setTimeout(
-                          () => e.target.scrollIntoView({ behavior: 'smooth', block: 'center' }),
-                          180
-                        );
+                      if (!useNativeKeyboard) {
+                        e.currentTarget.blur();
+                        return;
                       }
+                      window.setTimeout(
+                        () => e.target.scrollIntoView({ behavior: 'smooth', block: 'center' }),
+                        180
+                      );
                     }}
                     onClick={() => setActiveField('MOBILE')}
                     onChange={(e) => {
                       setError('');
                       setMobileInput(normalizeMobile(e.target.value));
                     }}
-                    className={`w-full h-14 px-4 rounded-2xl border-2 focus:outline-none text-2xl font-bold tracking-wider text-[#0f1f18] tabular-nums transition-colors ${
+                    className={`w-full h-11 px-3.5 rounded-xl border-2 focus:outline-none text-xl font-bold tracking-wider text-[#0f1f18] tabular-nums transition-colors ${
+                      !useNativeKeyboard ? 'caret-transparent cursor-pointer' : ''
+                    } ${
                       activeField === 'MOBILE'
-                        ? 'border-emerald-600 bg-emerald-50/40'
+                        ? 'border-emerald-600 bg-emerald-50/40 ring-2 ring-emerald-500/15'
                         : 'border-slate-200 bg-slate-50/60'
                     }`}
                   />
                   {cleanMobile.length > 0 && (
-                    <p className="mt-1.5 text-xs text-slate-600 tabular-nums">
+                    <p className="mt-1 text-[11px] text-slate-600 tabular-nums">
                       মোবাইল নম্বর:{' '}
                       <strong className="text-emerald-800">{formatMobileBn(cleanMobile)}</strong> (
                       {formatWholeTaka(cleanMobile.length)} / ১১ ডিজিট)
@@ -280,7 +296,7 @@ export const CashOutFlowModal: React.FC<CashOutFlowModalProps> = ({
                 <div>
                   <label
                     htmlFor="cashout-amount"
-                    className="block text-sm font-bold text-[#0f1f18] mb-1.5"
+                    className="block text-xs font-bold text-[#0f1f18] mb-1"
                   >
                     কত টাকা ক্যাশ আউট করতে চান? (নগদ গ্রহণ)
                   </label>
@@ -289,6 +305,8 @@ export const CashOutFlowModal: React.FC<CashOutFlowModalProps> = ({
                       ref={amountInputRef}
                       id="cashout-amount"
                       type="tel"
+                      readOnly={!useNativeKeyboard}
+                      tabIndex={useNativeKeyboard ? 0 : -1}
                       inputMode={useNativeKeyboard ? 'numeric' : 'none'}
                       pattern="[0-9]*"
                       lang="en"
@@ -301,34 +319,38 @@ export const CashOutFlowModal: React.FC<CashOutFlowModalProps> = ({
                       value={amountInput}
                       onFocus={(e) => {
                         setActiveField('AMOUNT');
-                        if (useNativeKeyboard) {
-                          window.setTimeout(
-                            () => e.target.scrollIntoView({ behavior: 'smooth', block: 'center' }),
-                            180
-                          );
+                        if (!useNativeKeyboard) {
+                          e.currentTarget.blur();
+                          return;
                         }
+                        window.setTimeout(
+                          () => e.target.scrollIntoView({ behavior: 'smooth', block: 'center' }),
+                          180
+                        );
                       }}
                       onClick={() => setActiveField('AMOUNT')}
                       onChange={(e) => {
                         setError('');
                         setAmountInput(toEnDigits(e.target.value).replace(/[^\d]/g, '').slice(0, 6));
                       }}
-                      className={`w-full h-14 pl-4 pr-16 rounded-2xl border-2 focus:outline-none text-2xl font-bold text-[#0f1f18] tabular-nums transition-colors ${
+                      className={`w-full h-11 pl-3.5 pr-14 rounded-xl border-2 focus:outline-none text-xl font-bold text-[#0f1f18] tabular-nums transition-colors ${
+                        !useNativeKeyboard ? 'caret-transparent cursor-pointer' : ''
+                      } ${
                         activeField === 'AMOUNT'
-                          ? 'border-emerald-600 bg-emerald-50/40'
+                          ? 'border-emerald-600 bg-emerald-50/40 ring-2 ring-emerald-500/15'
                           : 'border-slate-200 bg-slate-50/60'
                       }`}
                     />
-                    <span className="absolute right-4 top-1/2 -translate-y-1/2 text-base font-semibold text-slate-500">
+                    <span className="absolute right-3.5 top-1/2 -translate-y-1/2 text-sm font-semibold text-slate-500">
                       টাকা
                     </span>
                   </div>
-                  <p className="mt-1.5 text-xs text-slate-500 tabular-nums">
+                  <p className="mt-1 text-[11px] text-slate-500 tabular-nums">
                     সর্বনিম্ন {formatBdtBn(setting.minAmount)} · সর্বোচ্চ {formatBdtBn(setting.maxAmount)}
                   </p>
 
                   {presets.length > 0 && (
-                    <div className="mt-3 grid grid-cols-3 gap-2">
+                    <div className="mt-2 grid grid-cols-3 gap-1.5">
                       {presets.map((val) => (
                         <button
                           key={val}
@@ -338,7 +360,7 @@ export const CashOutFlowModal: React.FC<CashOutFlowModalProps> = ({
                             setActiveField('AMOUNT');
                             setAmountInput(String(val));
                           }}
-                          className={`h-11 rounded-xl text-sm font-bold tabular-nums transition-colors ${
+                          className={`h-9 rounded-lg text-xs font-bold tabular-nums transition-colors ${
                             numericAmount === val
                               ? 'bg-emerald-700 text-white'
                               : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-900'
@@ -353,11 +375,11 @@ export const CashOutFlowModal: React.FC<CashOutFlowModalProps> = ({
 
                 {/* Whole-taka live summary preview (NO paisa/decimals!) */}
                 {numericAmount >= setting.minAmount && numericAmount <= setting.maxAmount && (
-                  <div className="rounded-2xl bg-emerald-50 border border-emerald-200 p-4 space-y-1.5">
-                    <p className="text-base font-bold text-emerald-950 tabular-nums leading-relaxed">
+                  <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-2 space-y-0.5">
+                    <p className="text-xs sm:text-sm font-bold text-emerald-950 tabular-nums leading-snug">
                       আপনার অ্যাকাউন্ট থেকে মোট {formatWholeTaka(calc.totalPayable)} টাকা কাটা হবে।
                     </p>
-                    <p className="text-base font-bold text-emerald-800 tabular-nums leading-relaxed">
+                    <p className="text-xs sm:text-sm font-bold text-emerald-800 tabular-nums leading-snug">
                       আপনি হাতে পাবেন {formatWholeTaka(calc.cashPayoutAmount)} টাকা।
                     </p>
                   </div>
@@ -377,8 +399,8 @@ export const CashOutFlowModal: React.FC<CashOutFlowModalProps> = ({
                 <div className="flex justify-end">
                   <button
                     type="button"
-                    onClick={() => setUseNativeKeyboard(false)}
-                    className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-3 py-2 rounded-xl transition-colors"
+                    onClick={handleSwitchToKeypad}
+                    className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-3 py-1.5 rounded-xl transition-colors"
                   >
                     <Keyboard className="w-4 h-4" />
                     বড় নম্বর কী-প্যাড দেখুন
@@ -389,7 +411,7 @@ export const CashOutFlowModal: React.FC<CashOutFlowModalProps> = ({
               {error && (
                 <div
                   role="alert"
-                  className="flex items-start gap-2.5 rounded-2xl bg-rose-50 border border-rose-200 px-4 py-3 text-sm text-rose-800"
+                  className="flex items-start gap-2 rounded-xl bg-rose-50 border border-rose-200 px-3 py-2 text-xs text-rose-800"
                 >
                   <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                   <span>{error}</span>
@@ -398,23 +420,23 @@ export const CashOutFlowModal: React.FC<CashOutFlowModalProps> = ({
 
               <button
                 type="submit"
-                className="w-full h-14 rounded-2xl bg-emerald-700 hover:bg-emerald-800 active:scale-[0.99] text-white text-base font-bold transition-all shadow-sm flex items-center justify-center gap-2"
+                className="w-full h-12 rounded-xl bg-emerald-700 hover:bg-emerald-800 active:scale-[0.99] text-white text-sm sm:text-base font-bold transition-all shadow-sm flex items-center justify-center gap-2"
               >
                 <QrCode className="w-5 h-5" />
                 QR কোড ও চূড়ান্ত হিসাব দেখুন
               </button>
             </form>
           ) : (
-            <div className="bg-white rounded-3xl border border-emerald-900/10 p-5 sm:p-6 shadow-xs space-y-4">
+            <div className="bg-white rounded-2xl border border-emerald-900/10 p-4 sm:p-5 shadow-xs space-y-3.5">
               {/* Prominent Whole-Taka Customer Summary */}
-              <div className="rounded-2xl bg-emerald-900 text-white p-4 space-y-1.5 text-center">
-                <p className="text-base sm:text-lg font-bold tabular-nums leading-snug">
+              <div className="rounded-xl bg-emerald-900 text-white p-3.5 space-y-1 text-center">
+                <p className="text-sm sm:text-base font-bold tabular-nums leading-snug">
                   আপনার অ্যাকাউন্ট থেকে মোট {formatWholeTaka(calc.totalPayable)} টাকা কাটা হবে।
                 </p>
-                <p className="text-sm sm:text-base font-semibold text-emerald-200 tabular-nums">
+                <p className="text-xs sm:text-sm font-semibold text-emerald-200 tabular-nums">
                   আপনি হাতে পাবেন {formatWholeTaka(calc.cashPayoutAmount)} টাকা।
                 </p>
-                <p className="text-xs text-emerald-100/80 pt-1 tabular-nums">
+                <p className="text-[11px] text-emerald-100/80 pt-0.5 tabular-nums">
                   নম্বর: {formatMobileBn(cleanMobile)}
                 </p>
               </div>

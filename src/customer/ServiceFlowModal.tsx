@@ -1,5 +1,14 @@
-import React, { useMemo, useRef, useState } from 'react';
-import { AlertTriangle, ArrowLeft, CheckCircle2, Keyboard, Loader2, ShieldAlert } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  CheckCircle2,
+  Keyboard,
+  Loader2,
+  ShieldAlert,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
 import { ProviderLogo } from '../components/ProviderLogo';
 import {
   formatBdtBn,
@@ -11,6 +20,7 @@ import {
 } from '../lib/bn';
 import { submitCustomerTransaction } from '../lib/db';
 import { getFriendlyBnError } from '../lib/firebase';
+import { speakBn, stopVoice, useVoiceEnabled } from '../lib/voiceGuide';
 import type { ServiceProvider } from '../lib/types';
 import { NumericKeypad } from './NumericKeypad';
 
@@ -38,10 +48,12 @@ export const ServiceFlowModal: React.FC<ServiceFlowModalProps> = ({
   const [confirmedCheck, setConfirmedCheck] = useState(false);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [voiceEnabled, toggleVoice] = useVoiceEnabled();
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const mobileInputRef = useRef<HTMLInputElement>(null);
   const amountInputRef = useRef<HTMLInputElement>(null);
+  const spokenAmountPromptRef = useRef(false);
 
   const cleanMobile = normalizeMobile(mobileInput);
   const numericAmount = useMemo(() => {
@@ -52,6 +64,32 @@ export const ServiceFlowModal: React.FC<ServiceFlowModalProps> = ({
   const presets = (provider.category === 'RECHARGE' ? RECHARGE_PRESETS : MFS_PRESETS).filter(
     (v) => v >= provider.minAmount && v <= provider.maxAmount
   );
+
+  // Voice instruction when opening the service flow or switching steps
+  useEffect(() => {
+    if (step === 'INPUT') {
+      speakBn(`${provider.nameBn} ${provider.serviceTypeLabelBn} করতে আপনার ১১ ডিজিটের মোবাইল নম্বর দিন।`);
+    } else if (step === 'CONFIRM') {
+      speakBn(
+        `মোট ${formatWholeTaka(
+          numericAmount
+        )} টাকা। দয়া করে নম্বর ও টাকার পরিমাণ ভালোভাবে মিলিয়ে নিয়ে টিক চিহ্ন দিয়ে নিশ্চিত করুন।`
+      );
+    }
+    return () => {
+      stopVoice();
+    };
+  }, [step, provider.nameBn, provider.serviceTypeLabelBn]);
+
+  // Speak amount prompt once after 11-digit mobile number is entered
+  useEffect(() => {
+    if (step === 'INPUT' && cleanMobile.length === 11 && !amountInput && !spokenAmountPromptRef.current) {
+      spokenAmountPromptRef.current = true;
+      speakBn('নম্বর নেওয়া হয়েছে। এবার টাকার পরিমাণ লিখুন অথবা নিচের বাটন থেকে নির্বাচন করুন।');
+    } else if (cleanMobile.length < 11) {
+      spokenAmountPromptRef.current = false;
+    }
+  }, [step, cleanMobile.length, amountInput]);
 
   const scrollTopSmooth = () => {
     scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
@@ -107,17 +145,19 @@ export const ServiceFlowModal: React.FC<ServiceFlowModalProps> = ({
     setError('');
     if (!isValidBdMobile(cleanMobile)) {
       setActiveField('MOBILE');
+      const msg = 'সঠিক ১১ ডিজিটের বাংলাদেশি মোবাইল নম্বর লিখুন।';
       setError('সঠিক ১১ ডিজিটের বাংলাদেশি মোবাইল নম্বর লিখুন (যেমন: 017XXXXXXXX)।');
+      speakBn(msg);
       mobileInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       return;
     }
     if (!numericAmount || numericAmount < provider.minAmount || numericAmount > provider.maxAmount) {
       setActiveField('AMOUNT');
-      setError(
-        `টাকার পরিমাণ ${formatWholeTaka(provider.minAmount)} টাকা থেকে ${formatWholeTaka(
-          provider.maxAmount
-        )} টাকার মধ্যে হতে হবে।`
-      );
+      const msg = `টাকার পরিমাণ ${formatWholeTaka(provider.minAmount)} টাকা থেকে ${formatWholeTaka(
+        provider.maxAmount
+      )} টাকার মধ্যে হতে হবে।`;
+      setError(msg);
+      speakBn(msg);
       amountInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       return;
     }
@@ -128,7 +168,9 @@ export const ServiceFlowModal: React.FC<ServiceFlowModalProps> = ({
 
   const handleSubmit = async () => {
     if (!confirmedCheck) {
-      setError('অনুরোধ পাঠানোর আগে তথ্য যাচাইয়ের নিশ্চয়তা টিক চিহ্ন দিন।');
+      const msg = 'অনুরোধ পাঠানোর আগে তথ্য যাচাইয়ের নিশ্চয়তা টিক চিহ্ন দিন।';
+      setError(msg);
+      speakBn(msg);
       return;
     }
     setError('');
@@ -184,14 +226,25 @@ export const ServiceFlowModal: React.FC<ServiceFlowModalProps> = ({
             </p>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={onClose}
-          disabled={submitting}
-          className="h-8 px-2.5 rounded-lg bg-white/15 hover:bg-white/25 text-xs font-bold whitespace-nowrap shrink-0 transition-colors disabled:opacity-50"
-        >
-          হোম
-        </button>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={toggleVoice}
+            aria-label={voiceEnabled ? 'ভয়েস নির্দেশনা বন্ধ করুন' : 'ভয়েস নির্দেশনা চালু করুন'}
+            title={voiceEnabled ? 'ভয়েস চালু' : 'ভয়েস বন্ধ'}
+            className="w-8 h-8 rounded-lg bg-white/15 hover:bg-white/25 flex items-center justify-center transition-colors shrink-0"
+          >
+            {voiceEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4 opacity-75" />}
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={submitting}
+            className="h-8 px-2.5 rounded-lg bg-white/15 hover:bg-white/25 text-xs font-bold whitespace-nowrap shrink-0 transition-colors disabled:opacity-50"
+          >
+            হোম
+          </button>
+        </div>
       </header>
 
       {/* Smooth Full-Screen Scrollable Body */}

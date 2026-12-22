@@ -74,7 +74,7 @@ service cloud.firestore {
 
     function isValidAppSettings(data) {
       return data.keys().hasAll(['businessName', 'appName', 'autoReturnSeconds', 'bannerDefaultDurationSec', 'soundEnabled', 'updatedAt'])
-        && data.keys().hasOnly(['businessName', 'appName', 'tagline', 'contactPhone', 'address', 'autoReturnSeconds', 'bannerDefaultDurationSec', 'idleAdTimeoutMinutes', 'fullScreenAdEnabled', 'kioskExitPinHash', 'soundEnabled', 'updatedAt'])
+        && data.keys().hasOnly(['businessName', 'appName', 'tagline', 'contactPhone', 'address', 'autoReturnSeconds', 'bannerDefaultDurationSec', 'idleAdTimeoutMinutes', 'fullScreenAdEnabled', 'kioskExitPinHash', 'soundEnabled', 'voiceEnabled', 'voiceGender', 'adAnnouncementVoiceEnabled', 'adAnnouncementIntervalMinutes', 'updatedAt'])
         && data.businessName is string && data.businessName.size() >= 1 && data.businessName.size() <= 120
         && data.appName is string && data.appName.size() >= 1 && data.appName.size() <= 120
         && isOptionalString(data, 'tagline', 200)
@@ -86,6 +86,10 @@ service cloud.firestore {
         && (!('fullScreenAdEnabled' in data) || data.fullScreenAdEnabled is bool)
         && (!('kioskExitPinHash' in data) || (data.kioskExitPinHash is string && data.kioskExitPinHash.matches('^[a-f0-9]{64}$')))
         && data.soundEnabled is bool
+        && (!('voiceEnabled' in data) || data.voiceEnabled is bool)
+        && (!('voiceGender' in data) || data.voiceGender in ['FEMALE', 'MALE'])
+        && (!('adAnnouncementVoiceEnabled' in data) || data.adAnnouncementVoiceEnabled is bool)
+        && (!('adAnnouncementIntervalMinutes' in data) || (data.adAnnouncementIntervalMinutes is number && data.adAnnouncementIntervalMinutes >= 1 && data.adAnnouncementIntervalMinutes <= 60))
         && data.updatedAt is timestamp;
     }
 
@@ -138,7 +142,7 @@ service cloud.firestore {
 
     function isValidStaticQRCode(data) {
       return data.keys().hasAll(['providerId', 'providerNameBn', 'accountName', 'active', 'updatedAt'])
-        && data.keys().hasOnly(['providerId', 'providerNameBn', 'accountName', 'accountNumber', 'qrImageUrl', 'instructionsBn', 'compatibilityNoteBn', 'active', 'updatedAt'])
+        && data.keys().hasOnly(['providerId', 'providerNameBn', 'accountName', 'accountNumber', 'qrImageUrl', 'instructionsBn', 'compatibilityNoteBn', 'useDynamicQr', 'dynamicQrPayload', 'active', 'updatedAt'])
         && isValidId(data.providerId)
         && data.providerNameBn is string && data.providerNameBn.size() >= 1 && data.providerNameBn.size() <= 80
         && data.accountName is string && data.accountName.size() >= 1 && data.accountName.size() <= 120
@@ -146,6 +150,8 @@ service cloud.firestore {
         && (!('qrImageUrl' in data) || isValidSafeUrl(data.qrImageUrl, 400000))
         && isOptionalString(data, 'instructionsBn', 400)
         && isOptionalString(data, 'compatibilityNoteBn', 300)
+        && (!('useDynamicQr' in data) || data.useDynamicQr is bool)
+        && isOptionalString(data, 'dynamicQrPayload', 1000)
         && data.active is bool
         && data.updatedAt is timestamp;
     }

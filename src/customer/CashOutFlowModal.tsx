@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -7,6 +7,9 @@ import {
   Loader2,
   QrCode,
   ShieldAlert,
+  Sparkles,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { ProviderLogo } from '../components/ProviderLogo';
 import {
@@ -19,7 +22,16 @@ import {
   toEnDigits,
 } from '../lib/bn';
 import { submitCustomerTransaction } from '../lib/db';
+import {
+  buildDynamicEmvQr,
+  getDefaultQrPayload,
+  isDynamicQrProvider,
+  parseRocketStaticMeta,
+  renderQrDataUrl,
+  validateEmvQr,
+} from '../lib/emvQr';
 import { getFriendlyBnError } from '../lib/firebase';
+import { speakBn, stopVoice, useVoiceEnabled } from '../lib/voiceGuide';
 import type { CashOutSetting, StaticQRCode } from '../lib/types';
 import { NumericKeypad } from './NumericKeypad';
 
@@ -47,12 +59,17 @@ export const CashOutFlowModal: React.FC<CashOutFlowModalProps> = ({
   const [useNativeKeyboard, setUseNativeKeyboard] = useState(false);
   const [paidCheck, setPaidCheck] = useState(false);
   const [qrImgFailed, setQrImgFailed] = useState(false);
+  const [dynamicQrDataUrl, setDynamicQrDataUrl] = useState('');
+  const [dynamicQrError, setDynamicQrError] = useState('');
+  const [dynamicQrLoading, setDynamicQrLoading] = useState(false);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [voiceEnabled, toggleVoice] = useVoiceEnabled();
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const mobileInputRef = useRef<HTMLInputElement>(null);
   const amountInputRef = useRef<HTMLInputElement>(null);
+  const spokenAmountPromptRef = useRef(false);
 
   const cleanMobile = normalizeMobile(mobileInput);
   const numericAmount = useMemo(() => {
@@ -75,7 +92,154 @@ export const CashOutFlowModal: React.FC<CashOutFlowModalProps> = ({
     (v) => v >= setting.minAmount && v <= setting.maxAmount
   );
 
-  const hasValidQr = Boolean(qrCode && qrCode.active && qrCode.qrImageUrl && !qrImgFailed);
+  // Dynamic EMVCo/BanglaQR enabled for bKash & Nagad by default; Rocket uses exact proprietary static QR
+  const dynamicCapable = isDynamicQrProvider(setting.providerId);
+  const isDynamicMode = dynamicCapable && qrCode?.useDynamicQr !== false;
+  const defaultPayload = getDefaultQrPayload(setting.providerId);
+  const dynamicBasePayload = isDynamicMode
+    ? (qrCode?.dynamicQrPayload && qrCode.dynamicQrPayload.trim()) || defaultPayload
+    : '';
+  const staticRawPayload =
+    !isDynamicMode && !qrCode?.qrImageUrl && setting.providerId === 'rocket'
+      ? (qrCode?.dynamicQrPayload && qrCode.dynamicQrPayload.trim()) || defaultPayload
+      : '';
+
+  const dynamicMeta = useMemo(
+    () => (dynamicBasePayload ? validateEmvQr(dynamicBasePayload) : null),
+    [dynamicBasePayload]
+  );
+  const rocketMeta = useMemo(
+    () => (staticRawPayload ? parseRocketStaticMeta(staticRawPayload) : null),
+    [staticRawPayload]
+  );
+
+  useEffect(() => {
+    if (step !== 'QR_CONFIRM') {
+      setDynamicQrDataUrl('');
+      setDynamicQrError('');
+      setDynamicQrLoading(false);
+      return;
+    }
+
+    // Dynamic QR path (bKash & Nagad)
+    if (isDynamicMode) {
+      if (calc.totalPayable <= 0) {
+        setDynamicQrDataUrl('');
+        setDynamicQrError('');
+        setDynamicQrLoading(false);
+        return;
+      }
+      let cancelled = false;
+      setDynamicQrLoading(true);
+      setDynamicQrError('');
+      try {
+        const { payload } = buildDynamicEmvQr(dynamicBasePayload, calc.totalPayable);
+        void renderQrDataUrl(payload, 360)
+          .then((url) => {
+            if (!cancelled) {
+              setDynamicQrDataUrl(url);
+              setDynamicQrLoading(false);
+            }
+          })
+          .catch(() => {
+            if (!cancelled) {
+              setDynamicQrDataUrl('');
+              setDynamicQrError('ডায়নামিক QR ছবি তৈরি করা যায়নি।');
+              setDynamicQrLoading(false);
+            }
+          });
+      } catch (err) {
+        setDynamicQrDataUrl('');
+        setDynamicQrError(err instanceof Error ? err.message : 'অবৈধ ডায়নামিক QR কনফিগারেশন।');
+        setDynamicQrLoading(false);
+      }
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    // Static raw payload QR path (Rocket proprietary string — preserved byte-for-byte)
+    if (staticRawPayload) {
+      let cancelled = false;
+      setDynamicQrLoading(true);
+      setDynamicQrError('');
+      void renderQrDataUrl(staticRawPayload, 360)
+        .then((url) => {
+          if (!cancelled) {
+            setDynamicQrDataUrl(url);
+            setDynamicQrLoading(false);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setDynamicQrDataUrl('');
+            setDynamicQrError('স্ট্যাটিক QR ছবি তৈরি করা যায়নি।');
+            setDynamicQrLoading(false);
+          }
+        });
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    setDynamicQrDataUrl('');
+    setDynamicQrError('');
+    setDynamicQrLoading(false);
+  }, [isDynamicMode, staticRawPayload, step, dynamicBasePayload, calc.totalPayable]);
+
+  const hasDynamicQr = Boolean(isDynamicMode && dynamicQrDataUrl && !dynamicQrError);
+  const hasGeneratedStaticQr = Boolean(!isDynamicMode && staticRawPayload && dynamicQrDataUrl && !dynamicQrError);
+  const hasUploadedStaticQr = Boolean(qrCode && qrCode.active && qrCode.qrImageUrl && !qrImgFailed);
+  const hasValidQr = hasDynamicQr || hasGeneratedStaticQr || hasUploadedStaticQr;
+  const activeQrSrc = hasDynamicQr || hasGeneratedStaticQr ? dynamicQrDataUrl : qrCode?.qrImageUrl || '';
+  const displayAccountName = hasDynamicQr
+    ? dynamicMeta?.storeName || dynamicMeta?.merchantName || qrCode?.accountName || ''
+    : hasGeneratedStaticQr
+    ? rocketMeta?.merchantName || qrCode?.accountName || 'NOJIR STORE'
+    : qrCode?.accountName || '';
+  const displayAccountNumber = hasDynamicQr
+    ? qrCode?.accountNumber || dynamicMeta?.mobile || ''
+    : hasGeneratedStaticQr
+    ? qrCode?.accountNumber || rocketMeta?.mobile || ''
+    : qrCode?.accountNumber || '';
+
+  // Voice instruction when opening Cash Out flow or reaching QR payment screen
+  useEffect(() => {
+    if (step === 'INPUT') {
+      speakBn(
+        `${setting.providerNameBn} ক্যাশ আউট করতে, যে নম্বর থেকে টাকা পাঠাবেন সেই ১১ ডিজিটের মোবাইল নম্বর দিন।`
+      );
+    } else if (step === 'QR_CONFIRM') {
+      if (isDynamicMode) {
+        speakBn(
+          `আপনার ফোনের ${setting.providerNameBn} অ্যাপ দিয়ে কিউআর কোডটি স্ক্যান করুন। মোট ${formatWholeTaka(
+            calc.totalPayable
+          )} টাকা অটোমেটিক বসে যাবে। পেমেন্ট সম্পন্ন করে টিক চিহ্ন দিয়ে জমা দিন।`
+        );
+      } else {
+        speakBn(
+          `আপনার ফোনের ${setting.providerNameBn} অ্যাপ দিয়ে কিউআর কোডটি স্ক্যান করে মোট ${formatWholeTaka(
+            calc.totalPayable
+          )} টাকা পেমেন্ট সম্পন্ন করুন। আপনি হাতে পাবেন ${formatWholeTaka(
+            calc.cashPayoutAmount
+          )} টাকা।`
+        );
+      }
+    }
+    return () => {
+      stopVoice();
+    };
+  }, [step, setting.providerNameBn, isDynamicMode, calc.totalPayable, calc.cashPayoutAmount]);
+
+  // Speak amount prompt once after 11-digit mobile number is entered
+  useEffect(() => {
+    if (step === 'INPUT' && cleanMobile.length === 11 && !amountInput && !spokenAmountPromptRef.current) {
+      spokenAmountPromptRef.current = true;
+      speakBn('নম্বর নেওয়া হয়েছে। এবার কত টাকা ক্যাশ আউট করতে চান তা লিখুন।');
+    } else if (cleanMobile.length < 11) {
+      spokenAmountPromptRef.current = false;
+    }
+  }, [step, cleanMobile.length, amountInput]);
 
   const scrollTopSmooth = () => {
     scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
@@ -128,17 +292,19 @@ export const CashOutFlowModal: React.FC<CashOutFlowModalProps> = ({
     setError('');
     if (!isValidBdMobile(cleanMobile)) {
       setActiveField('MOBILE');
-      setError('যে নম্বর থেকে ক্যাশ আউট করবেন সেই ১১ ডিজিটের সঠিক মোবাইল নম্বর দিন।');
+      const msg = 'যে নম্বর থেকে ক্যাশ আউট করবেন সেই ১১ ডিজিটের সঠিক মোবাইল নম্বর দিন।';
+      setError(msg);
+      speakBn(msg);
       mobileInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       return;
     }
     if (!numericAmount || numericAmount < setting.minAmount || numericAmount > setting.maxAmount) {
       setActiveField('AMOUNT');
-      setError(
-        `ক্যাশ আউটের পরিমাণ ${formatWholeTaka(setting.minAmount)} টাকা থেকে ${formatWholeTaka(
-          setting.maxAmount
-        )} টাকার মধ্যে হতে হবে।`
-      );
+      const msg = `ক্যাশ আউটের পরিমাণ ${formatWholeTaka(setting.minAmount)} টাকা থেকে ${formatWholeTaka(
+        setting.maxAmount
+      )} টাকার মধ্যে হতে হবে।`;
+      setError(msg);
+      speakBn(msg);
       amountInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       return;
     }
@@ -149,11 +315,15 @@ export const CashOutFlowModal: React.FC<CashOutFlowModalProps> = ({
 
   const handleSubmit = async () => {
     if (!hasValidQr) {
-      setError('এই সেবাদানকারীর QR কোড বর্তমানে প্রস্তুত নয়। অনুগ্রহ করে কাউন্টারে যোগাযোগ করুন।');
+      const msg = 'এই সেবাদানকারীর QR কোড বর্তমানে প্রস্তুত নয়। অনুগ্রহ করে কাউন্টারে যোগাযোগ করুন।';
+      setError(msg);
+      speakBn(msg);
       return;
     }
     if (!paidCheck) {
-      setError('পেমেন্ট সম্পন্ন করার নিশ্চয়তা টিক চিহ্ন দিয়ে অনুরোধ জমা দিন।');
+      const msg = 'পেমেন্ট সম্পন্ন করার নিশ্চয়তা টিক চিহ্ন দিয়ে অনুরোধ জমা দিন।';
+      setError(msg);
+      speakBn(msg);
       return;
     }
     setError('');
@@ -204,18 +374,29 @@ export const CashOutFlowModal: React.FC<CashOutFlowModalProps> = ({
               {setting.providerNameBn}
             </h3>
             <p className="text-[11px] text-white/85 font-medium truncate leading-tight">
-              ক্যাশ আউট (স্ট্যাটিক QR)
+              {isDynamicMode ? 'ক্যাশ আউট (ডায়নামিক QR)' : 'ক্যাশ আউট (স্ট্যাটিক QR)'}
             </p>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={onClose}
-          disabled={submitting}
-          className="h-8 px-2.5 rounded-lg bg-white/15 hover:bg-white/25 text-xs font-bold whitespace-nowrap shrink-0 transition-colors disabled:opacity-50"
-        >
-          হোম
-        </button>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={toggleVoice}
+            aria-label={voiceEnabled ? 'ভয়েস নির্দেশনা বন্ধ করুন' : 'ভয়েস নির্দেশনা চালু করুন'}
+            title={voiceEnabled ? 'ভয়েস চালু' : 'ভয়েস বন্ধ'}
+            className="w-8 h-8 rounded-lg bg-white/15 hover:bg-white/25 flex items-center justify-center transition-colors shrink-0"
+          >
+            {voiceEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4 opacity-75" />}
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={submitting}
+            className="h-8 px-2.5 rounded-lg bg-white/15 hover:bg-white/25 text-xs font-bold whitespace-nowrap shrink-0 transition-colors disabled:opacity-50"
+          >
+            হোম
+          </button>
+        </div>
       </header>
 
       {/* Smooth Full-Screen Scrollable Body */}
@@ -441,28 +622,55 @@ export const CashOutFlowModal: React.FC<CashOutFlowModalProps> = ({
                 </p>
               </div>
 
-              {/* Static QR Code Display */}
-              <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 text-center">
-                {hasValidQr && qrCode ? (
-                  <div className="space-y-3">
-                    <div className="text-xs font-semibold text-slate-600">
-                      {qrCode.accountName}
-                      {qrCode.accountNumber ? ` · ${formatMobileBn(qrCode.accountNumber)}` : ''}
+              {/* Dynamic / Static QR Code Display */}
+              <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3.5 text-center">
+                {dynamicQrLoading ? (
+                  <div className="py-10 px-4 flex flex-col items-center gap-2 text-emerald-800">
+                    <Loader2 className="w-7 h-7 animate-spin" />
+                    <p className="text-xs font-bold">
+                      {isDynamicMode
+                        ? `${formatWholeTaka(calc.totalPayable)} টাকার ডায়নামিক QR তৈরি হচ্ছে...`
+                        : `${setting.providerNameBn} স্ট্যাটিক QR তৈরি হচ্ছে...`}
+                    </p>
+                  </div>
+                ) : hasValidQr ? (
+                  <div className="space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-center gap-1.5 text-xs font-semibold text-slate-700">
+                      <span>
+                        {displayAccountName}
+                        {displayAccountNumber ? ` · ${formatMobileBn(displayAccountNumber)}` : ''}
+                      </span>
+                      {hasDynamicQr && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900 text-[11px] font-bold">
+                          <Sparkles className="w-3 h-3" />
+                          অটো পরিমাণ: {formatWholeTaka(calc.totalPayable)} ৳
+                        </span>
+                      )}
                     </div>
-                    <div className="mx-auto w-56 h-56 sm:w-64 sm:h-64 rounded-2xl bg-white border border-slate-200 p-3 flex items-center justify-center shadow-xs">
+                    <div className="mx-auto w-56 h-56 sm:w-64 sm:h-64 rounded-2xl bg-white border border-slate-200 p-2 flex items-center justify-center shadow-xs">
                       <img
-                        src={qrCode.qrImageUrl}
-                        alt={`${setting.providerNameBn} স্ট্যাটিক QR কোড`}
+                        src={activeQrSrc}
+                        alt={
+                          hasDynamicQr
+                            ? `${setting.providerNameBn} ডায়নামিক BanglaQR কোড`
+                            : `${setting.providerNameBn} স্ট্যাটিক QR কোড`
+                        }
                         referrerPolicy="no-referrer"
                         className="w-full h-full object-contain"
-                        onError={() => setQrImgFailed(true)}
+                        onError={() => {
+                          if (!hasDynamicQr) setQrImgFailed(true);
+                        }}
                       />
                     </div>
                     <p className="text-xs text-slate-600 leading-relaxed max-w-sm mx-auto">
-                      {qrCode.instructionsBn ||
-                        `আপনার নিজের ফোনে ${setting.providerNameBn} অ্যাপ খুলে উপরের QR কোডটি স্ক্যান করুন এবং মোট ${formatWholeTaka(
-                          calc.totalPayable
-                        )} টাকা পেমেন্ট সম্পন্ন করুন।`}
+                      {hasDynamicQr
+                        ? `আপনার নিজের ফোনে ${setting.providerNameBn} অ্যাপ খুলে উপরের QR কোডটি স্ক্যান করলেই মোট ${formatWholeTaka(
+                            calc.totalPayable
+                          )} টাকা অটোমেটিক বসে যাবে। পেমেন্ট সম্পন্ন করুন।`
+                        : qrCode?.instructionsBn ||
+                          `আপনার নিজের ফোনে ${setting.providerNameBn} অ্যাপ খুলে উপরের QR কোডটি স্ক্যান করুন এবং মোট ${formatWholeTaka(
+                            calc.totalPayable
+                          )} টাকা পেমেন্ট সম্পন্ন করুন।`}
                     </p>
                   </div>
                 ) : (
@@ -474,7 +682,9 @@ export const CashOutFlowModal: React.FC<CashOutFlowModalProps> = ({
                       {setting.providerNameBn} QR কোড বর্তমানে যুক্ত করা হয়নি
                     </p>
                     <p className="text-xs text-slate-600 leading-relaxed">
-                      অনুগ্রহ করে দোকানদারকে অ্যাডমিন প্যানেল থেকে {setting.providerNameBn} স্ট্যাটিক QR কোড আপলোড করতে বলুন।
+                      {dynamicQrError
+                        ? dynamicQrError
+                        : `অনুগ্রহ করে দোকানদারকে অ্যাডমিন প্যানেল থেকে ${setting.providerNameBn} QR কোড আপলোড করতে বলুন।`}
                     </p>
                   </div>
                 )}

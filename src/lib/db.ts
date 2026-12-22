@@ -890,10 +890,17 @@ export async function upsertQRCode(
       qrImageUrl: (qr.qrImageUrl || '').slice(0, 400000),
       instructionsBn: (qr.instructionsBn || '').slice(0, 400),
       compatibilityNoteBn: (qr.compatibilityNoteBn || '').slice(0, 300),
+      useDynamicQr: Boolean(qr.useDynamicQr),
+      dynamicQrPayload: (qr.dynamicQrPayload || '').trim().slice(0, 1000),
       active: Boolean(qr.active),
       updatedAt: serverTimestamp(),
     });
-    await logAdminAction(adminUid, adminEmail, 'QR_UPDATED', `স্ট্যাটিক QR আপডেট: ${qr.providerNameBn}`);
+    await logAdminAction(
+      adminUid,
+      adminEmail,
+      'QR_UPDATED',
+      `${qr.useDynamicQr ? 'ডায়নামিক' : 'স্ট্যাটিক'} QR আপডেট: ${qr.providerNameBn}`
+    );
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `qr_codes/${qr.providerId}`);
   }
@@ -1005,6 +1012,13 @@ export async function saveAppSettings(
       fullScreenAdEnabled: settings.fullScreenAdEnabled !== false,
       ...(settings.kioskExitPinHash ? { kioskExitPinHash: settings.kioskExitPinHash } : {}),
       soundEnabled: Boolean(settings.soundEnabled),
+      voiceEnabled: settings.voiceEnabled !== false,
+      voiceGender: settings.voiceGender === 'MALE' ? 'MALE' : 'FEMALE',
+      adAnnouncementVoiceEnabled: settings.adAnnouncementVoiceEnabled !== false,
+      adAnnouncementIntervalMinutes: Math.max(
+        1,
+        Math.min(60, Math.round(settings.adAnnouncementIntervalMinutes ?? 5))
+      ),
       updatedAt: serverTimestamp(),
     });
     await logAdminAction(adminUid, adminEmail, 'SETTINGS_UPDATED', 'অ্যাপ সেটিংস আপডেট করা হয়েছে');

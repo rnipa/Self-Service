@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Bell, CloudUpload, History, Lock, RefreshCw, Save, Send, ShieldCheck, Smartphone, Unlock, Wifi, WifiOff } from 'lucide-react';
+import { Bell, CloudUpload, History, Lock, RefreshCw, Save, Send, ShieldCheck, Smartphone, Unlock, Volume2, Wifi, WifiOff } from 'lucide-react';
 import {
   type AdminNotificationPermission,
   getAdminNotificationPermission,
@@ -17,7 +17,8 @@ import {
   saveLanConfig,
   type LanHealthResult,
 } from '../../lib/lanSync';
-import type { AppSettings, AuditLogEntry } from '../../lib/types';
+import { previewVoice, stopVoice, syncVoiceSettingsFromAdmin } from '../../lib/voiceGuide';
+import type { AppSettings, AuditLogEntry, VoiceGender } from '../../lib/types';
 
 interface SettingsViewProps {
   settings: AppSettings | null;
@@ -54,6 +55,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     fullScreenAdEnabled: settings?.fullScreenAdEnabled !== false,
     kioskExitPinHash: settings?.kioskExitPinHash,
     soundEnabled: settings?.soundEnabled ?? true,
+    voiceEnabled: settings?.voiceEnabled !== false,
+    voiceGender: settings?.voiceGender === 'MALE' ? 'MALE' : 'FEMALE',
+    adAnnouncementVoiceEnabled: settings?.adAnnouncementVoiceEnabled !== false,
+    adAnnouncementIntervalMinutes: settings?.adAnnouncementIntervalMinutes ?? 5,
   });
   const [newKioskPin, setNewKioskPin] = useState('');
   const [saving, setSaving] = useState(false);
@@ -82,6 +87,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       fullScreenAdEnabled: settings.fullScreenAdEnabled !== false,
       kioskExitPinHash: settings.kioskExitPinHash,
       soundEnabled: settings.soundEnabled ?? true,
+      voiceEnabled: settings.voiceEnabled !== false,
+      voiceGender: settings.voiceGender === 'MALE' ? 'MALE' : 'FEMALE',
+      adAnnouncementVoiceEnabled: settings.adAnnouncementVoiceEnabled !== false,
+      adAnnouncementIntervalMinutes: settings.adAnnouncementIntervalMinutes ?? 5,
     });
   }, [settings]);
 
@@ -99,9 +108,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       if (cleanedPin) {
         pinHash = await hashKioskPin(cleanedPin);
       }
-      await saveAppSettings({ ...draft, kioskExitPinHash: pinHash }, adminUid, adminEmail);
+      const nextSettings = { ...draft, kioskExitPinHash: pinHash };
+      await saveAppSettings(nextSettings, adminUid, adminEmail);
+      syncVoiceSettingsFromAdmin(nextSettings);
       setNewKioskPin('');
-      onToast('সিস্টেম সেটিংস ও নিরাপত্তার তথ্য সংরক্ষিত হয়েছে।');
+      onToast('সিস্টেম সেটিংস ও ভয়েস পছন্দ সংরক্ষিত হয়েছে।');
     } catch (err) {
       onToast(getFriendlyBnError(err), 'error');
     } finally {
@@ -233,6 +244,157 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             />
             নতুন রিকোয়েস্ট এলে শব্দ (Notification Sound) বাজান
           </label>
+
+          {/* Customer Kiosk Bengali Voice Guide Settings (Male / Female) */}
+          <div className="rounded-2xl border border-emerald-200 bg-emerald-50/50 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-sm font-bold text-emerald-950">
+                <Volume2 className="w-4 h-4 text-emerald-700" />
+                <span>কাস্টমার বাংলা ভয়েস নির্দেশনা (Male / Female)</span>
+              </div>
+              <label className="flex items-center gap-2 text-xs font-bold text-emerald-900 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={draft.voiceEnabled !== false}
+                  onChange={(e) => setDraft({ ...draft, voiceEnabled: e.target.checked })}
+                  className="w-4 h-4 accent-emerald-700"
+                />
+                {draft.voiceEnabled !== false ? 'চালু আছে' : 'বন্ধ আছে'}
+              </label>
+            </div>
+
+            <div className="grid sm:grid-cols-2 gap-2.5">
+              {(
+                [
+                  {
+                    value: 'FEMALE' as VoiceGender,
+                    title: 'নারী কণ্ঠ (Female)',
+                    subtitle: 'স্পষ্ট, নম্র ও স্বাগতমপূর্ণ কণ্ঠ',
+                  },
+                  {
+                    value: 'MALE' as VoiceGender,
+                    title: 'পুরুষ কণ্ঠ (Male)',
+                    subtitle: 'স্পষ্ট, শান্ত ও পেশাদার কণ্ঠ',
+                  },
+                ] as const
+              ).map((option) => {
+                const selected = (draft.voiceGender || 'FEMALE') === option.value;
+                return (
+                  <button
+                    key={option.value}
+                    type="button"
+                    onClick={() => setDraft({ ...draft, voiceGender: option.value })}
+                    className={`text-left rounded-xl border-2 p-3 transition-all ${
+                      selected
+                        ? 'border-emerald-700 bg-white shadow-xs'
+                        : 'border-slate-200 bg-white/70 hover:border-emerald-300'
+                    }`}
+                  >
+                    <span className="block text-sm font-extrabold text-[#0f1f18]">
+                      {option.title}
+                    </span>
+                    <span className="block text-xs text-slate-500 mt-0.5">{option.subtitle}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  void previewVoice(draft.voiceGender === 'MALE' ? 'MALE' : 'FEMALE').then(
+                    (status) => {
+                      if (status === 'rate_limited') {
+                        onToast(
+                          'আজকের AI ভয়েসের ফ্রি লিমিট শেষ — আপাতত ডিভাইসের বাংলা ভয়েস চলছে। বেশি কোটার জন্য Settings > Secrets থেকে পেইড কী ব্যবহার করুন।',
+                          'error'
+                        );
+                      }
+                    }
+                  );
+                }}
+                className="h-9 px-3.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
+              >
+                <Volume2 className="w-3.5 h-3.5" />
+                ভয়েস টেস্ট করে শুনুন
+              </button>
+              <button
+                type="button"
+                onClick={stopVoice}
+                className="h-9 px-3 rounded-xl bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 text-xs font-semibold transition-colors"
+              >
+                থামান
+              </button>
+              <span className="text-[11px] text-slate-600">
+                পছন্দ বদলে নিচের <strong>সেটিংস সংরক্ষণ করুন</strong> বাটনে ক্লিক করলে কাস্টমার ফোনেও অটোমেটিক বদলে যাবে।
+              </span>
+            </div>
+
+            {/* Automatic Announcement Voice during Full-Screen Ad Mode */}
+            <div className="pt-3 mt-1 border-t border-emerald-200/80 space-y-2.5">
+              <label className="flex items-start gap-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={draft.adAnnouncementVoiceEnabled !== false}
+                  onChange={(e) =>
+                    setDraft({ ...draft, adAnnouncementVoiceEnabled: e.target.checked })
+                  }
+                  className="w-4 h-4 mt-0.5 accent-emerald-700 shrink-0"
+                />
+                <div>
+                  <span className="block text-xs font-bold text-emerald-950">
+                    ফুল-স্ক্রিন অ্যাড চলাকালীন নিচের ঘোষণা অটোমেটিক পড়ে শোনাবে
+                  </span>
+                  <span className="block text-[11px] text-slate-600 mt-0.5">
+                    শুধু অ্যাড স্ক্রিনসেভার চলাকালীন বাজবে—কাস্টমার লেনদেন করার সময় কখনোই বাধা দেবে না।
+                  </span>
+                </div>
+              </label>
+
+              {draft.adAnnouncementVoiceEnabled !== false && (
+                <div className="flex flex-wrap items-center gap-2 pl-6">
+                  <span className="text-xs font-semibold text-emerald-900">কত মিনিট পরপর:</span>
+                  {[5, 10, 15].map((mins) => {
+                    const active = (draft.adAnnouncementIntervalMinutes ?? 5) === mins;
+                    return (
+                      <button
+                        key={mins}
+                        type="button"
+                        onClick={() =>
+                          setDraft({ ...draft, adAnnouncementIntervalMinutes: mins })
+                        }
+                        className={`h-8 px-3 rounded-lg text-xs font-bold transition-colors ${
+                          active
+                            ? 'bg-emerald-700 text-white'
+                            : 'bg-white hover:bg-emerald-100 text-emerald-900 border border-emerald-200'
+                        }`}
+                      >
+                        {toBnDigits(mins)} মিনিট
+                      </button>
+                    );
+                  })}
+                  <input
+                    type="number"
+                    min={1}
+                    max={60}
+                    aria-label="কাস্টম মিনিট"
+                    value={draft.adAnnouncementIntervalMinutes ?? 5}
+                    onChange={(e) =>
+                      setDraft({
+                        ...draft,
+                        adAnnouncementIntervalMinutes: Math.max(
+                          1,
+                          Math.min(60, Number(e.target.value) || 5)
+                        ),
+                      })
+                    }
+                    className="w-16 h-8 px-2 rounded-lg border border-emerald-200 bg-white text-xs font-bold text-center tabular-nums"
+                  />
+                </div>
+              )}
+            </div>
+          </div>
 
           {/* Admin-only Native / Browser Notification Control */}
           <div className="rounded-2xl border border-emerald-900/10 bg-slate-50 p-4 space-y-3">

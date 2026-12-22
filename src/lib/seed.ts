@@ -1,5 +1,10 @@
 import { doc, getDoc, serverTimestamp, writeBatch } from 'firebase/firestore';
 import { BRAND_ASSETS, DEFAULT_APP_NAME, DEFAULT_BUSINESS_NAME } from './constants';
+import {
+  BKASH_DEFAULT_BANGLA_QR,
+  NAGAD_DEFAULT_EMV_QR,
+  ROCKET_DEFAULT_STATIC_QR,
+} from './emvQr';
 import { db, handleFirestoreError, OperationType } from './firebase';
 
 /**
@@ -218,37 +223,43 @@ export async function seedInitialCatalog(adminUid: string, adminEmail: string): 
       batch.set(doc(db, 'cashout_settings', cs.providerId), { ...cs, updatedAt: now });
     }
 
-    // 5. Static QR Code placeholders (Owner uploads real QR images in QR Management)
+    // 5. QR Code config (bKash & Nagad ship with Dynamic EMVCo/BanglaQR; Rocket stays strictly Static)
     const qrCodes = [
       {
         providerId: 'bkash',
         providerNameBn: 'বিকাশ',
-        accountName: 'রুবাইয়া ফার্মেসি (বিকাশ)',
-        accountNumber: '',
+        accountName: 'NOJIR ONLINE STORE',
+        accountNumber: '01634659982',
         qrImageUrl: '',
-        instructionsBn: 'QR কোড ব্যবস্থাপনা পেজ থেকে আপনার আসল বিকাশ স্ট্যাটিক QR কোড আপলোড করুন।',
-        compatibilityNoteBn: 'শুধুমাত্র অনুমোদিত বিকাশ এজেন্ট/মার্চেন্ট স্ট্যাটিক QR ব্যবহার করুন।',
-        active: false,
+        instructionsBn: 'আপনার বিকাশ অ্যাপ দিয়ে নিচের QR কোডটি স্ক্যান করলেই মোট টাকা অটোমেটিক বসে যাবে। পেমেন্ট সম্পন্ন করে নিশ্চয়তা টিক দিন।',
+        compatibilityNoteBn: 'পূবালী ব্যাংক বাংলাQR ডায়নামিক কোড (মোট চার্জসহ অটো পরিমাণ যুক্ত হয়)।',
+        useDynamicQr: true,
+        dynamicQrPayload: BKASH_DEFAULT_BANGLA_QR,
+        active: true,
       },
       {
         providerId: 'nagad',
         providerNameBn: 'নগদ',
-        accountName: 'রুবাইয়া ফার্মেসি (নগদ)',
-        accountNumber: '',
+        accountName: 'NOJIR DIGITAL WORLD',
+        accountNumber: '01351993081',
         qrImageUrl: '',
-        instructionsBn: 'QR কোড ব্যবস্থাপনা পেজ থেকে আপনার আসল নগদ স্ট্যাটিক QR কোড আপলোড করুন।',
-        compatibilityNoteBn: 'শুধুমাত্র অনুমোদিত নগদ উদ্যোক্তা/মার্চেন্ট স্ট্যাটিক QR ব্যবহার করুন।',
-        active: false,
+        instructionsBn: 'আপনার নগদ অ্যাপ দিয়ে নিচের QR কোডটি স্ক্যান করলেই মোট টাকা অটোমেটিক বসে যাবে। পেমেন্ট সম্পন্ন করে নিশ্চয়তা টিক দিন।',
+        compatibilityNoteBn: 'নগদ EMVCo ডায়নামিক কোড (মোট চার্জসহ অটো পরিমাণ যুক্ত হয়; প্রয়োজনে স্ট্যাটিক মোডে পরিবর্তন করা যাবে)।',
+        useDynamicQr: true,
+        dynamicQrPayload: NAGAD_DEFAULT_EMV_QR,
+        active: true,
       },
       {
         providerId: 'rocket',
         providerNameBn: 'রকেট',
-        accountName: 'রুবাইয়া ফার্মেসি (রকেট)',
-        accountNumber: '',
+        accountName: 'NOJIR STORE',
+        accountNumber: '01787055935',
         qrImageUrl: '',
-        instructionsBn: 'QR কোড ব্যবস্থাপনা পেজ থেকে আপনার আসল রকেট স্ট্যাটিক QR কোড আপলোড করুন।',
-        compatibilityNoteBn: 'শুধুমাত্র অনুমোদিত রকেট এজেন্ট/মার্চেন্ট স্ট্যাটিক QR ব্যবহার করুন।',
-        active: false,
+        instructionsBn: 'আপনার রকেট অ্যাপ দিয়ে নিচের স্ট্যাটিক QR কোডটি স্ক্যান করে নির্ধারিত মোট টাকা পেমেন্ট সম্পন্ন করুন।',
+        compatibilityNoteBn: 'রকেটের নিজস্ব স্ট্যাটিক QR ফরম্যাট (ডায়নামিক অ্যামাউন্ট সাপোর্ট করে না, তাই অরিজিনাল স্ট্যাটিক হিসেবে রাখা হয়েছে)।',
+        useDynamicQr: false,
+        dynamicQrPayload: ROCKET_DEFAULT_STATIC_QR,
+        active: true,
       },
     ];
     for (const qr of qrCodes) {

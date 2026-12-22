@@ -31,6 +31,10 @@
         "fullScreenAdEnabled": { "type": "boolean" },
         "kioskExitPinHash": { "type": "string", "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
         "soundEnabled": { "type": "boolean" },
+        "voiceEnabled": { "type": "boolean" },
+        "voiceGender": { "type": "string", "enum": ["FEMALE", "MALE"] },
+        "adAnnouncementVoiceEnabled": { "type": "boolean" },
+        "adAnnouncementIntervalMinutes": { "type": "number" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["businessName", "appName", "autoReturnSeconds", "bannerDefaultDurationSec", "soundEnabled", "updatedAt"]
@@ -103,6 +107,8 @@
         "qrImageUrl": { "type": "string", "maxLength": 400000 },
         "instructionsBn": { "type": "string", "maxLength": 400 },
         "compatibilityNoteBn": { "type": "string", "maxLength": 300 },
+        "useDynamicQr": { "type": "boolean" },
+        "dynamicQrPayload": { "type": "string", "maxLength": 1000 },
         "active": { "type": "boolean" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

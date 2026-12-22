@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Banknote, ChevronDown, Lock, Maximize2, Minimize2, Megaphone, MonitorPlay, Smartphone, Wallet } from 'lucide-react';
+import { Banknote, ChevronDown, Lock, Maximize2, Minimize2, Megaphone, MonitorPlay, Smartphone, Volume2, VolumeX, Wallet } from 'lucide-react';
 import { KioskUnlockModal } from '../components/KioskUnlockModal';
 import { OfflineBanner } from '../components/OfflineBanner';
 import { ProviderLogo } from '../components/ProviderLogo';
@@ -9,6 +9,7 @@ import { formatBdtBn, toDate } from '../lib/bn';
 import { BRAND_ASSETS, DEFAULT_APP_NAME, DEFAULT_BUSINESS_NAME } from '../lib/constants';
 import { CACHE_KEYS, readCache, writeCache } from '../lib/cache';
 import { setKioskModeLocked } from '../lib/kioskLock';
+import { speakBn, stopVoice, syncVoiceSettingsFromAdmin, useVoiceEnabled } from '../lib/voiceGuide';
 import {
   getLanConfig,
   LAN_CONFIG_CHANGED_EVENT,
@@ -103,6 +104,12 @@ export const CustomerKioskApp: React.FC<CustomerKioskAppProps> = ({ onExitKiosk 
   const [showFullScreenAd, setShowFullScreenAd] = useState(true);
   const [showUnlockModal, setShowUnlockModal] = useState(false);
   const [showScrollHint, setShowScrollHint] = useState(false);
+  const [activeSectionId, setActiveSectionId] = useState<string>('section-mfs');
+  const [voiceEnabled, toggleVoice] = useVoiceEnabled();
+  const lastAnnouncedStatusRef = useRef('');
+  const lastAdminVoiceEnabledRef = useRef<boolean | undefined>(undefined);
+  const lastAdminVoiceGenderRef = useRef<'FEMALE' | 'MALE' | undefined>(undefined);
+  const announcementChunkIdxRef = useRef(0);
   const [dismissedTxId, setDismissedTxId] = useState<string>(() => {
     try {
       return localStorage.getItem(DISMISSED_TX_KEY) || '';
@@ -377,6 +384,29 @@ export const CustomerKioskApp: React.FC<CustomerKioskAppProps> = ({ onExitKiosk 
     };
   }, [loading, shouldShowFullScreenAd, showStatusScreen, selectedService, selectedCashOut, activeServices.length, enabledCashOut.length]);
 
+  // Keep the compact top category bar synced with whichever section is in view
+  useEffect(() => {
+    if (loading || shouldShowFullScreenAd || showStatusScreen) return;
+    const ids = ['section-mfs', 'section-recharge', 'section-cashout', 'section-other'];
+
+    const onScroll = () => {
+      let current = ids[0];
+      for (const id of ids) {
+        const el = document.getElementById(id);
+        if (!el) continue;
+        const rect = el.getBoundingClientRect();
+        if (rect.top <= 160) {
+          current = id;
+        }
+      }
+      setActiveSectionId((prev) => (prev === current ? prev : current));
+    };
+
+    window.addEventListener('scroll', onScroll, { passive: true });
+    onScroll();
+    return () => window.removeEventListener('scroll', onScroll);
+  }, [loading, shouldShowFullScreenAd, showStatusScreen, mfsServices.length, rechargeServices.length, enabledCashOut.length, otherServices.length]);
+
   // Automatic inactivity return to Full-Screen Ad (default: 5 minutes).
   // NEVER interrupts an active transaction/processing/success/rejected screen.
   const idleTimeoutMs = Math.max(1, Math.min(60, settings?.idleAdTimeoutMinutes ?? 5)) * 60 * 1000;
@@ -426,6 +456,128 @@ export const CustomerKioskApp: React.FC<CustomerKioskAppProps> = ({ onExitKiosk 
     };
   }, [isFullScreenAdEnabled, shouldShowFullScreenAd, showStatusScreen, idleTimeoutMs]);
 
+  // Sync Admin-selected Male/Female voice and master toggle into local kiosk cache
+  useEffect(() => {
+    if (!settings) return;
+    if (
+      settings.voiceGender &&
+      settings.voiceGender !== lastAdminVoiceGenderRef.current
+    ) {
+      lastAdminVoiceGenderRef.current = settings.voiceGender;
+      syncVoiceSettingsFromAdmin({ voiceGender: settings.voiceGender });
+    }
+    if (
+      typeof settings.voiceEnabled === 'boolean' &&
+      settings.voiceEnabled !== lastAdminVoiceEnabledRef.current
+    ) {
+      lastAdminVoiceEnabledRef.current = settings.voiceEnabled;
+      syncVoiceSettingsFromAdmin({ voiceEnabled: settings.voiceEnabled });
+    }
+  }, [settings]);
+
+  // Announce kiosk transaction status transitions aloud once per status
+  useEffect(() => {
+    if (!showStatusScreen || !kioskStatus || !kioskStatus.transactionId) {
+      lastAnnouncedStatusRef.current = '';
+      return;
+    }
+    const key = `${kioskStatus.transactionId}:${kioskStatus.status}`;
+    if (lastAnnouncedStatusRef.current === key) return;
+    lastAnnouncedStatusRef.current = key;
+
+    if (kioskStatus.status === 'PENDING') {
+      speakBn('আপনার অনুরোধটি গ্রহণ করা হয়েছে। অনুগ্রহ করে অপেক্ষা করুন।');
+    } else if (kioskStatus.status === 'CASH_RECEIVED') {
+      speakBn(
+        'নগদ টাকা গ্রহণ করা হয়েছে। আপনার লেনদেনটি প্রক্রিয়াধীন আছে, অনুগ্রহ করে একটু অপেক্ষা করুন।'
+      );
+    } else if (kioskStatus.status === 'PROCESSING') {
+      speakBn('আপনার লেনদেনটি প্রক্রিয়াধীন আছে। অনুগ্রহ করে একটু অপেক্ষা করুন।');
+    } else if (kioskStatus.status === 'SUCCESS') {
+      speakBn(
+        'অভিনন্দন! আপনার লেনদেনটি সফলভাবে সম্পন্ন হয়েছে। রুবাইয়া ফার্মেসির সাথে থাকার জন্য ধন্যবাদ।'
+      );
+    } else if (kioskStatus.status === 'REJECTED') {
+      speakBn('দুঃখিত, আপনার লেনদেনটি বাতিল করা হয়েছে। অনুগ্রহ করে কাউন্টারে যোগাযোগ করুন।');
+    } else if (kioskStatus.status === 'FAILED') {
+      speakBn('দুঃখিত, আপনার লেনদেনটি ব্যর্থ হয়েছে। অনুগ্রহ করে কাউন্টারে যোগাযোগ করুন।');
+    } else if (kioskStatus.status === 'CANCELLED') {
+      speakBn('আপনার লেনদেনটি বাতিল করা হয়েছে।');
+    }
+  }, [showStatusScreen, kioskStatus]);
+
+  // Automatically read the running Bengali ticker announcement aloud ONLY during Full-Screen Ad mode
+  const adAnnouncementVoiceEnabled = settings?.adAnnouncementVoiceEnabled !== false;
+  const adAnnouncementIntervalMs =
+    Math.max(1, Math.min(60, Number(settings?.adAnnouncementIntervalMinutes) || 5)) * 60 * 1000;
+  const joinedAnnouncementsKey = activeAnnouncements.join('||');
+
+  useEffect(() => {
+    if (
+      loading ||
+      !shouldShowFullScreenAd ||
+      !adAnnouncementVoiceEnabled ||
+      !voiceEnabled ||
+      showStatusScreen ||
+      showUnlockModal ||
+      selectedService ||
+      selectedCashOut
+    ) {
+      return;
+    }
+
+    const rawList =
+      activeAnnouncements.length > 0
+        ? activeAnnouncements
+        : [
+            'রুবাইয়া ফার্মেসিতে আপনাকে স্বাগতম। বিকাশ, নগদ, রকেট, মোবাইল রিচার্জ ও ক্যাশ আউট সেবা নিতে স্ক্রিনে ট্যাপ করুন।',
+          ];
+
+    // Group announcements into sentence-safe chunks <= 320 chars so natural TTS reads everything cleanly
+    const chunks: string[] = [];
+    let current = '';
+    for (const line of rawList) {
+      const cleanLine = line.trim();
+      if (!cleanLine) continue;
+      const normalized = /[।!?]$/.test(cleanLine) ? cleanLine : `${cleanLine}।`;
+      const candidate = current ? `${current} ${normalized}` : normalized;
+      if (candidate.length <= 320) {
+        current = candidate;
+      } else {
+        if (current) chunks.push(current);
+        current = normalized.slice(0, 320);
+      }
+    }
+    if (current) chunks.push(current);
+    if (chunks.length === 0) return;
+
+    const speakNextChunk = () => {
+      const idx = announcementChunkIdxRef.current % chunks.length;
+      announcementChunkIdxRef.current = (idx + 1) % chunks.length;
+      speakBn(chunks[idx]);
+    };
+
+    // Wait briefly when Ad mode appears, then repeat every configured interval (5/10/15 min)
+    const initialTimer = window.setTimeout(speakNextChunk, 5000);
+    const repeatTimer = window.setInterval(speakNextChunk, adAnnouncementIntervalMs);
+
+    return () => {
+      window.clearTimeout(initialTimer);
+      window.clearInterval(repeatTimer);
+    };
+  }, [
+    loading,
+    shouldShowFullScreenAd,
+    adAnnouncementVoiceEnabled,
+    voiceEnabled,
+    adAnnouncementIntervalMs,
+    joinedAnnouncementsKey,
+    showStatusScreen,
+    showUnlockModal,
+    selectedService,
+    selectedCashOut,
+  ]);
+
   if (showStatusScreen && kioskStatus) {
     return (
       <>
@@ -459,8 +611,12 @@ export const CustomerKioskApp: React.FC<CustomerKioskAppProps> = ({ onExitKiosk 
           onStart={() => {
             void enterFullscreen();
             setShowFullScreenAd(false);
+            speakBn('রুবাইয়া ফার্মেসিতে আপনাকে স্বাগতম। প্রয়োজনীয় সেবাটি নির্বাচন করুন।');
           }}
-          onRequestUnlock={() => setShowUnlockModal(true)}
+          onRequestUnlock={() => {
+            stopVoice();
+            setShowUnlockModal(true);
+          }}
         />
         {showUnlockModal && (
           <KioskUnlockModal
@@ -496,7 +652,20 @@ export const CustomerKioskApp: React.FC<CustomerKioskAppProps> = ({ onExitKiosk 
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={toggleVoice}
+              aria-label={voiceEnabled ? 'ভয়েস নির্দেশনা বন্ধ করুন' : 'ভয়েস নির্দেশনা চালু করুন'}
+              title={voiceEnabled ? 'ভয়েস নির্দেশনা চালু (বন্ধ করতে ট্যাপ করুন)' : 'ভয়েস নির্দেশনা বন্ধ (চালু করতে ট্যাপ করুন)'}
+              className={`w-10 h-10 rounded-xl flex items-center justify-center transition-colors shrink-0 ${
+                voiceEnabled
+                  ? 'bg-emerald-100 hover:bg-emerald-200 text-emerald-900'
+                  : 'bg-slate-100 hover:bg-slate-200 text-slate-500'
+              }`}
+            >
+              {voiceEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
+            </button>
             {isFullScreenAdEnabled && (
               <button
                 type="button"
@@ -539,6 +708,58 @@ export const CustomerKioskApp: React.FC<CustomerKioskAppProps> = ({ onExitKiosk 
             </button>
           </div>
         </div>
+
+        {/* Compact Quick-Jump Category Bar (keeps all sections intact & visible) */}
+        {!loading && (mfsServices.length > 0 || rechargeServices.length > 0 || enabledCashOut.length > 0) && (
+          <nav
+            aria-label="দ্রুত সেবা নির্বাচন"
+            className="border-t border-emerald-900/8 bg-white/95"
+          >
+            <div className="max-w-5xl mx-auto px-3 sm:px-6 py-1.5 flex items-center gap-1.5 overflow-x-auto">
+              {[
+                mfsServices.length > 0
+                  ? { id: 'section-mfs', label: 'টাকা পাঠান', icon: Wallet }
+                  : null,
+                rechargeServices.length > 0
+                  ? { id: 'section-recharge', label: 'মোবাইল রিচার্জ', icon: Smartphone }
+                  : null,
+                enabledCashOut.length > 0
+                  ? { id: 'section-cashout', label: 'টাকা বের করুন', icon: Banknote }
+                  : null,
+                otherServices.length > 0
+                  ? { id: 'section-other', label: 'অন্যান্য', icon: MonitorPlay }
+                  : null,
+              ]
+                .filter(Boolean)
+                .map((item) => {
+                  if (!item) return null;
+                  const Icon = item.icon;
+                  const isActive = activeSectionId === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        setActiveSectionId(item.id);
+                        const el = document.getElementById(item.id);
+                        if (el) {
+                          el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                        }
+                      }}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition-all active:scale-[0.97] ${
+                        isActive
+                          ? 'bg-emerald-700 text-white shadow-xs'
+                          : 'bg-emerald-50/90 hover:bg-emerald-100 text-emerald-950 border border-emerald-900/10'
+                      }`}
+                    >
+                      <Icon className="w-3.5 h-3.5 shrink-0" />
+                      <span>{item.label}</span>
+                    </button>
+                  );
+                })}
+            </div>
+          </nav>
+        )}
       </header>
 
       {/* Main Kiosk Body */}
@@ -575,7 +796,7 @@ export const CustomerKioskApp: React.FC<CustomerKioskAppProps> = ({ onExitKiosk 
           <>
             {/* Section 1: MFS Services */}
             {mfsServices.length > 0 && (
-              <section aria-labelledby="mfs-heading" className="space-y-3.5">
+              <section id="section-mfs" aria-labelledby="mfs-heading" className="space-y-3.5 scroll-mt-28">
                 <div className="flex items-center gap-2.5">
                   <div className="w-8 h-8 rounded-xl bg-emerald-700 text-white flex items-center justify-center shrink-0">
                     <Wallet className="w-4 h-4" />
@@ -618,7 +839,7 @@ export const CustomerKioskApp: React.FC<CustomerKioskAppProps> = ({ onExitKiosk 
 
             {/* Section 2: Mobile Recharge */}
             {rechargeServices.length > 0 && (
-              <section aria-labelledby="recharge-heading" className="space-y-3.5">
+              <section id="section-recharge" aria-labelledby="recharge-heading" className="space-y-3.5 scroll-mt-28">
                 <div className="flex items-center gap-2.5">
                   <div className="w-8 h-8 rounded-xl bg-teal-700 text-white flex items-center justify-center shrink-0">
                     <Smartphone className="w-4 h-4" />
@@ -664,7 +885,7 @@ export const CustomerKioskApp: React.FC<CustomerKioskAppProps> = ({ onExitKiosk 
 
             {/* Section 3: Independent Cash Out Module */}
             {enabledCashOut.length > 0 && (
-              <section aria-labelledby="cashout-heading" className="space-y-3.5">
+              <section id="section-cashout" aria-labelledby="cashout-heading" className="space-y-3.5 scroll-mt-28">
                 <div className="flex items-center gap-2.5">
                   <div className="w-8 h-8 rounded-xl bg-emerald-900 text-white flex items-center justify-center shrink-0">
                     <Banknote className="w-4 h-4" />
@@ -677,7 +898,7 @@ export const CustomerKioskApp: React.FC<CustomerKioskAppProps> = ({ onExitKiosk 
                       ক্যাশ আউট (QR পেমেন্ট)
                     </h2>
                     <p className="text-xs text-slate-500">
-                      স্ট্যাটিক QR স্ক্যান করে পেমেন্ট করুন ও নগদ টাকা গ্রহণ করুন
+                      QR স্ক্যান করে পেমেন্ট করুন ও নগদ টাকা গ্রহণ করুন
                     </p>
                   </div>
                 </div>
@@ -713,7 +934,7 @@ export const CustomerKioskApp: React.FC<CustomerKioskAppProps> = ({ onExitKiosk 
 
             {/* Dynamic Future Custom Services */}
             {otherServices.length > 0 && (
-              <section aria-labelledby="other-heading" className="space-y-3.5">
+              <section id="section-other" aria-labelledby="other-heading" className="space-y-3.5 scroll-mt-28">
                 <h2 id="other-heading" className="text-lg sm:text-xl font-bold text-emerald-950">
                   অন্যান্য ডিজিটাল সেবা
                 </h2>

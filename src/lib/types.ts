@@ -26,6 +26,8 @@ export interface AdminUser {
   updatedAt?: Timestamp | Date;
 }
 
+export type VoiceGender = 'FEMALE' | 'MALE';
+
 export interface AppSettings {
   businessName: string;
   appName: string;
@@ -38,6 +40,10 @@ export interface AppSettings {
   fullScreenAdEnabled?: boolean;
   kioskExitPinHash?: string;
   soundEnabled: boolean;
+  voiceEnabled?: boolean;
+  voiceGender?: VoiceGender;
+  adAnnouncementVoiceEnabled?: boolean;
+  adAnnouncementIntervalMinutes?: number;
   updatedAt?: Timestamp | Date;
 }
 
@@ -90,6 +96,8 @@ export interface StaticQRCode {
   qrImageUrl?: string;
   instructionsBn?: string;
   compatibilityNoteBn?: string;
+  useDynamicQr?: boolean;
+  dynamicQrPayload?: string;
   active: boolean;
   updatedAt?: Timestamp | Date;
 }

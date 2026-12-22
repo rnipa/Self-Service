@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Banknote, Lock, Maximize2, Minimize2, Megaphone, MonitorPlay, Smartphone, Wallet } from 'lucide-react';
+import { Banknote, ChevronDown, Lock, Maximize2, Minimize2, Megaphone, MonitorPlay, Smartphone, Wallet } from 'lucide-react';
 import { KioskUnlockModal } from '../components/KioskUnlockModal';
 import { OfflineBanner } from '../components/OfflineBanner';
 import { ProviderLogo } from '../components/ProviderLogo';
@@ -102,6 +102,7 @@ export const CustomerKioskApp: React.FC<CustomerKioskAppProps> = ({ onExitKiosk 
   const [selectedCashOut, setSelectedCashOut] = useState<CashOutSetting | null>(null);
   const [showFullScreenAd, setShowFullScreenAd] = useState(true);
   const [showUnlockModal, setShowUnlockModal] = useState(false);
+  const [showScrollHint, setShowScrollHint] = useState(false);
   const [dismissedTxId, setDismissedTxId] = useState<string>(() => {
     try {
       return localStorage.getItem(DISMISSED_TX_KEY) || '';
@@ -349,6 +350,32 @@ export const CustomerKioskApp: React.FC<CustomerKioskAppProps> = ({ onExitKiosk 
   // Admin ON/OFF toggle for Full-Screen Ad screensaver (default ON)
   const isFullScreenAdEnabled = settings?.fullScreenAdEnabled !== false;
   const shouldShowFullScreenAd = isFullScreenAdEnabled && showFullScreenAd;
+
+  // Show subtle scroll hint only when more services exist below the current viewport
+  useEffect(() => {
+    if (loading || shouldShowFullScreenAd || showStatusScreen || selectedService || selectedCashOut) {
+      setShowScrollHint(false);
+      return;
+    }
+
+    const updateHint = () => {
+      const hasOverflow = document.documentElement.scrollHeight > window.innerHeight + 80;
+      const nearTop = window.scrollY < 90;
+      setShowScrollHint(hasOverflow && nearTop);
+    };
+
+    const rafId = window.requestAnimationFrame(updateHint);
+    const timerId = window.setTimeout(updateHint, 450);
+    window.addEventListener('scroll', updateHint, { passive: true });
+    window.addEventListener('resize', updateHint, { passive: true });
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.clearTimeout(timerId);
+      window.removeEventListener('scroll', updateHint);
+      window.removeEventListener('resize', updateHint);
+    };
+  }, [loading, shouldShowFullScreenAd, showStatusScreen, selectedService, selectedCashOut, activeServices.length, enabledCashOut.length]);
 
   // Automatic inactivity return to Full-Screen Ad (default: 5 minutes).
   // NEVER interrupts an active transaction/processing/success/rejected screen.
@@ -720,6 +747,22 @@ export const CustomerKioskApp: React.FC<CustomerKioskAppProps> = ({ onExitKiosk 
           </>
         )}
       </main>
+
+      {/* Friendly Scroll-Down Hint (auto-hides once customer scrolls or if all services fit) */}
+      {showScrollHint && (
+        <div className="fixed bottom-14 left-0 right-0 z-20 flex justify-center pointer-events-none px-4">
+          <button
+            type="button"
+            onClick={() =>
+              window.scrollBy({ top: Math.round(window.innerHeight * 0.65), behavior: 'smooth' })
+            }
+            className="pointer-events-auto inline-flex items-center gap-1.5 px-4 py-2.5 rounded-2xl bg-emerald-900/95 hover:bg-emerald-800 text-white text-xs sm:text-sm font-bold shadow-lg border border-emerald-400/30 active:scale-[0.97] transition-all whitespace-nowrap"
+          >
+            <span>আরো সেবা দেখতে নিচে স্ক্রল করুন</span>
+            <ChevronDown className="w-4 h-4 text-amber-300 animate-bounce-soft shrink-0" />
+          </button>
+        </div>
+      )}
 
       {/* Bottom Running Bengali Announcement Bar */}
       <footer className="fixed bottom-0 left-0 right-0 z-20 bg-emerald-950 text-emerald-50 border-t border-emerald-800/80 h-11 flex items-center overflow-hidden">

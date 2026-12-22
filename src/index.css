@@ -398,6 +398,19 @@
   animation: cartoon-pop-in 0.34s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
+@keyframes bounce-soft {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(4px);
+  }
+}
+
+.animate-bounce-soft {
+  animation: bounce-soft 1.6s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-marquee,
   .animate-float-soft,
@@ -420,7 +433,8 @@
   .animate-cartoon-steam,
   .animate-cartoon-tilt,
   .animate-cartoon-sweat,
-  .animate-cartoon-pop {
+  .animate-cartoon-pop,
+  .animate-bounce-soft {
     animation: none !important;
   }
 }

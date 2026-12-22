@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { AlertTriangle, ArrowLeft, CheckCircle2, Loader2, ShieldAlert, X } from 'lucide-react';
+import React, { useMemo, useRef, useState } from 'react';
+import { AlertTriangle, ArrowLeft, CheckCircle2, Keyboard, Loader2, ShieldAlert } from 'lucide-react';
 import { ProviderLogo } from '../components/ProviderLogo';
 import {
   formatBdtBn,
@@ -9,9 +9,10 @@ import {
   normalizeMobile,
   toEnDigits,
 } from '../lib/bn';
-import { getFriendlyBnError } from '../lib/firebase';
 import { submitCustomerTransaction } from '../lib/db';
+import { getFriendlyBnError } from '../lib/firebase';
 import type { ServiceProvider } from '../lib/types';
+import { NumericKeypad } from './NumericKeypad';
 
 interface ServiceFlowModalProps {
   provider: ServiceProvider;
@@ -32,9 +33,15 @@ export const ServiceFlowModal: React.FC<ServiceFlowModalProps> = ({
   const [step, setStep] = useState<'INPUT' | 'CONFIRM'>('INPUT');
   const [mobileInput, setMobileInput] = useState('');
   const [amountInput, setAmountInput] = useState('');
+  const [activeField, setActiveField] = useState<'MOBILE' | 'AMOUNT'>('MOBILE');
+  const [useNativeKeyboard, setUseNativeKeyboard] = useState(false);
   const [confirmedCheck, setConfirmedCheck] = useState(false);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const mobileInputRef = useRef<HTMLInputElement>(null);
+  const amountInputRef = useRef<HTMLInputElement>(null);
 
   const cleanMobile = normalizeMobile(mobileInput);
   const numericAmount = useMemo(() => {
@@ -46,23 +53,71 @@ export const ServiceFlowModal: React.FC<ServiceFlowModalProps> = ({
     (v) => v >= provider.minAmount && v <= provider.maxAmount
   );
 
+  const scrollTopSmooth = () => {
+    scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleDigit = (digit: string) => {
+    setError('');
+    if (activeField === 'MOBILE') {
+      setMobileInput((prev) => {
+        const next = normalizeMobile(`${prev}${digit}`);
+        if (next.length === 11 && !amountInput) {
+          setActiveField('AMOUNT');
+        }
+        return next;
+      });
+    } else {
+      setAmountInput((prev) => `${prev}${digit}`.slice(0, 6));
+    }
+  };
+
+  const handleBackspace = () => {
+    setError('');
+    if (activeField === 'MOBILE') {
+      setMobileInput((prev) => prev.slice(0, -1));
+    } else {
+      setAmountInput((prev) => prev.slice(0, -1));
+    }
+  };
+
+  const handleClear = () => {
+    setError('');
+    if (activeField === 'MOBILE') setMobileInput('');
+    else setAmountInput('');
+  };
+
+  const handleSwitchToNative = () => {
+    setUseNativeKeyboard(true);
+    window.setTimeout(() => {
+      const target = activeField === 'MOBILE' ? mobileInputRef.current : amountInputRef.current;
+      target?.focus();
+      target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 60);
+  };
+
   const handleNext = (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     if (!isValidBdMobile(cleanMobile)) {
+      setActiveField('MOBILE');
       setError('সঠিক ১১ ডিজিটের বাংলাদেশি মোবাইল নম্বর লিখুন (যেমন: 017XXXXXXXX)।');
+      mobileInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       return;
     }
     if (!numericAmount || numericAmount < provider.minAmount || numericAmount > provider.maxAmount) {
+      setActiveField('AMOUNT');
       setError(
         `টাকার পরিমাণ ${formatWholeTaka(provider.minAmount)} টাকা থেকে ${formatWholeTaka(
           provider.maxAmount
         )} টাকার মধ্যে হতে হবে।`
       );
+      amountInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       return;
     }
     setConfirmedCheck(false);
     setStep('CONFIRM');
+    scrollTopSmooth();
   };
 
   const handleSubmit = async () => {
@@ -88,130 +143,212 @@ export const ServiceFlowModal: React.FC<ServiceFlowModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-emerald-950/65 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
-      <div className="w-full sm:max-w-lg bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden max-h-[94vh] flex flex-col animate-fade-up">
-        {/* Header */}
-        <div
-          className="px-5 py-4 flex items-center justify-between text-white shrink-0"
-          style={{
-            background: `linear-gradient(135deg, #064e3b 0%, ${provider.brandColor} 145%)`,
-          }}
-        >
-          <div className="flex items-center gap-3 min-w-0">
-            <ProviderLogo
-              logoKey={provider.logoKey || provider.id}
-              logoUrl={provider.logoUrl}
-              nameBn={provider.nameBn}
-              brandColor={provider.brandColor}
-              size="md"
-              className="ring-2 ring-white/40"
-            />
-            <div className="min-w-0">
-              <p className="text-xs text-white/85 font-medium truncate">
-                {provider.serviceTypeLabelBn}
-              </p>
-              <h3 className="text-xl font-bold truncate">{provider.nameBn}</h3>
-            </div>
-          </div>
+    <div className="fixed inset-0 z-50 bg-[#f3f7f4] text-[#0f1f18] flex flex-col">
+      {/* Full-Screen Sticky Header */}
+      <header
+        className="sticky top-0 z-10 px-4 sm:px-6 h-16 flex items-center justify-between text-white shadow-sm shrink-0"
+        style={{
+          background: `linear-gradient(135deg, #064e3b 0%, ${provider.brandColor} 145%)`,
+        }}
+      >
+        <div className="flex items-center gap-3 min-w-0">
           <button
             type="button"
-            onClick={onClose}
+            onClick={step === 'CONFIRM' ? () => { setError(''); setStep('INPUT'); scrollTopSmooth(); } : onClose}
             disabled={submitting}
-            aria-label="বন্ধ করুন"
-            className="w-11 h-11 rounded-2xl bg-white/15 hover:bg-white/25 flex items-center justify-center transition-colors shrink-0 disabled:opacity-50"
+            aria-label="পিছনে যান"
+            className="w-10 h-10 rounded-xl bg-white/15 hover:bg-white/25 flex items-center justify-center transition-colors shrink-0 disabled:opacity-50"
           >
-            <X className="w-5 h-5" />
+            <ArrowLeft className="w-5 h-5" />
           </button>
+          <ProviderLogo
+            logoKey={provider.logoKey || provider.id}
+            logoUrl={provider.logoUrl}
+            nameBn={provider.nameBn}
+            brandColor={provider.brandColor}
+            size="sm"
+            className="ring-2 ring-white/40 shrink-0"
+          />
+          <div className="min-w-0">
+            <h3 className="text-base sm:text-lg font-extrabold truncate leading-tight">
+              {provider.nameBn}
+            </h3>
+            <p className="text-xs text-white/85 font-medium truncate leading-tight">
+              {provider.serviceTypeLabelBn}
+            </p>
+          </div>
         </div>
+        <button
+          type="button"
+          onClick={onClose}
+          disabled={submitting}
+          className="h-9 px-3 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-bold whitespace-nowrap shrink-0 transition-colors disabled:opacity-50"
+        >
+          হোম
+        </button>
+      </header>
 
-        {/* Body */}
-        <div className="p-5 sm:p-6 overflow-y-auto flex-1">
+      {/* Smooth Full-Screen Scrollable Body */}
+      <div
+        ref={scrollContainerRef}
+        className="flex-1 overflow-y-auto overscroll-contain"
+      >
+        <div className="max-w-lg w-full mx-auto px-4 sm:px-6 py-5 pb-28">
           {step === 'INPUT' ? (
-            <form onSubmit={handleNext} className="space-y-5">
+            <form onSubmit={handleNext} className="space-y-4">
               {provider.instructionsBn && (
-                <p className="text-sm text-emerald-900 bg-emerald-50 rounded-2xl px-4 py-3 leading-relaxed">
+                <p className="text-sm text-emerald-900 bg-emerald-50 border border-emerald-200/70 rounded-2xl px-4 py-3 leading-relaxed">
                   {provider.instructionsBn}
                 </p>
               )}
 
-              <div>
-                <label
-                  htmlFor="kiosk-mobile"
-                  className="block text-sm font-bold text-[#0f1f18] mb-2"
-                >
-                  মোবাইল নম্বর লিখুন (১১ ডিজিট)
-                </label>
-                <input
-                  id="kiosk-mobile"
-                  type="tel"
-                  inputMode="numeric"
-                  autoFocus
-                  placeholder="01XXXXXXXXX"
-                  value={mobileInput}
-                  onChange={(e) => {
-                    setError('');
-                    setMobileInput(normalizeMobile(e.target.value));
-                  }}
-                  className="w-full h-14 px-4 rounded-2xl border-2 border-slate-200 focus:border-emerald-600 focus:outline-none text-2xl font-bold tracking-wider text-[#0f1f18] tabular-nums bg-slate-50/60 focus:bg-white transition-colors"
-                />
-                {cleanMobile.length > 0 && (
-                  <p className="mt-1.5 text-xs text-slate-500 tabular-nums">
-                    আপনি লিখেছেন: <strong className="text-emerald-800">{formatMobileBn(cleanMobile)}</strong>{' '}
-                    ({formatWholeTaka(cleanMobile.length)} / ১১ ডিজিট)
-                  </p>
-                )}
-              </div>
-
-              <div>
-                <label
-                  htmlFor="kiosk-amount"
-                  className="block text-sm font-bold text-[#0f1f18] mb-2"
-                >
-                  টাকার পরিমাণ (শুধুমাত্র পূর্ণ টাকা)
-                </label>
-                <div className="relative">
+              <div className="bg-white rounded-3xl border border-emerald-900/10 p-4 sm:p-5 space-y-4 shadow-xs">
+                <div>
+                  <label
+                    htmlFor="kiosk-mobile"
+                    className="block text-sm font-bold text-[#0f1f18] mb-1.5"
+                  >
+                    মোবাইল নম্বর লিখুন (১১ ডিজিট)
+                  </label>
                   <input
-                    id="kiosk-amount"
+                    ref={mobileInputRef}
+                    id="kiosk-mobile"
                     type="tel"
-                    inputMode="numeric"
-                    placeholder="যেমন: 500"
-                    value={amountInput}
+                    inputMode={useNativeKeyboard ? 'numeric' : 'none'}
+                    pattern="[0-9]*"
+                    lang="en"
+                    enterKeyHint="next"
+                    autoComplete="off"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    maxLength={11}
+                    placeholder="01XXXXXXXXX"
+                    value={mobileInput}
+                    onFocus={(e) => {
+                      setActiveField('MOBILE');
+                      if (useNativeKeyboard) {
+                        window.setTimeout(
+                          () => e.target.scrollIntoView({ behavior: 'smooth', block: 'center' }),
+                          180
+                        );
+                      }
+                    }}
+                    onClick={() => setActiveField('MOBILE')}
                     onChange={(e) => {
                       setError('');
-                      setAmountInput(toEnDigits(e.target.value).replace(/[^\d]/g, '').slice(0, 6));
+                      setMobileInput(normalizeMobile(e.target.value));
                     }}
-                    className="w-full h-14 pl-4 pr-16 rounded-2xl border-2 border-slate-200 focus:border-emerald-600 focus:outline-none text-2xl font-bold text-[#0f1f18] tabular-nums bg-slate-50/60 focus:bg-white transition-colors"
+                    className={`w-full h-14 px-4 rounded-2xl border-2 focus:outline-none text-2xl font-bold tracking-wider text-[#0f1f18] tabular-nums transition-colors ${
+                      activeField === 'MOBILE'
+                        ? 'border-emerald-600 bg-emerald-50/40'
+                        : 'border-slate-200 bg-slate-50/60'
+                    }`}
                   />
-                  <span className="absolute right-4 top-1/2 -translate-y-1/2 text-base font-semibold text-slate-500">
-                    টাকা
-                  </span>
+                  {cleanMobile.length > 0 && (
+                    <p className="mt-1.5 text-xs text-slate-600 tabular-nums">
+                      আপনি লিখেছেন:{' '}
+                      <strong className="text-emerald-800">{formatMobileBn(cleanMobile)}</strong> (
+                      {formatWholeTaka(cleanMobile.length)} / ১১ ডিজিট)
+                    </p>
+                  )}
                 </div>
-                <p className="mt-1.5 text-xs text-slate-500 tabular-nums">
-                  সর্বনিম্ন {formatBdtBn(provider.minAmount)} · সর্বোচ্চ {formatBdtBn(provider.maxAmount)}
-                </p>
 
-                {presets.length > 0 && (
-                  <div className="mt-3 grid grid-cols-3 gap-2">
-                    {presets.map((val) => (
-                      <button
-                        key={val}
-                        type="button"
-                        onClick={() => {
-                          setError('');
-                          setAmountInput(String(val));
-                        }}
-                        className={`h-11 rounded-xl text-sm font-bold tabular-nums transition-colors ${
-                          numericAmount === val
-                            ? 'bg-emerald-700 text-white'
-                            : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-900'
-                        }`}
-                      >
-                        {formatWholeTaka(val)} ৳
-                      </button>
-                    ))}
+                <div>
+                  <label
+                    htmlFor="kiosk-amount"
+                    className="block text-sm font-bold text-[#0f1f18] mb-1.5"
+                  >
+                    টাকার পরিমাণ (শুধুমাত্র পূর্ণ টাকা)
+                  </label>
+                  <div className="relative">
+                    <input
+                      ref={amountInputRef}
+                      id="kiosk-amount"
+                      type="tel"
+                      inputMode={useNativeKeyboard ? 'numeric' : 'none'}
+                      pattern="[0-9]*"
+                      lang="en"
+                      enterKeyHint="done"
+                      autoComplete="off"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      maxLength={6}
+                      placeholder="যেমন: 500"
+                      value={amountInput}
+                      onFocus={(e) => {
+                        setActiveField('AMOUNT');
+                        if (useNativeKeyboard) {
+                          window.setTimeout(
+                            () => e.target.scrollIntoView({ behavior: 'smooth', block: 'center' }),
+                            180
+                          );
+                        }
+                      }}
+                      onClick={() => setActiveField('AMOUNT')}
+                      onChange={(e) => {
+                        setError('');
+                        setAmountInput(toEnDigits(e.target.value).replace(/[^\d]/g, '').slice(0, 6));
+                      }}
+                      className={`w-full h-14 pl-4 pr-16 rounded-2xl border-2 focus:outline-none text-2xl font-bold text-[#0f1f18] tabular-nums transition-colors ${
+                        activeField === 'AMOUNT'
+                          ? 'border-emerald-600 bg-emerald-50/40'
+                          : 'border-slate-200 bg-slate-50/60'
+                      }`}
+                    />
+                    <span className="absolute right-4 top-1/2 -translate-y-1/2 text-base font-semibold text-slate-500">
+                      টাকা
+                    </span>
                   </div>
-                )}
+                  <p className="mt-1.5 text-xs text-slate-500 tabular-nums">
+                    সর্বনিম্ন {formatBdtBn(provider.minAmount)} · সর্বোচ্চ {formatBdtBn(provider.maxAmount)}
+                  </p>
+
+                  {presets.length > 0 && (
+                    <div className="mt-3 grid grid-cols-3 gap-2">
+                      {presets.map((val) => (
+                        <button
+                          key={val}
+                          type="button"
+                          onClick={() => {
+                            setError('');
+                            setActiveField('AMOUNT');
+                            setAmountInput(String(val));
+                          }}
+                          className={`h-11 rounded-xl text-sm font-bold tabular-nums transition-colors ${
+                            numericAmount === val
+                              ? 'bg-emerald-700 text-white'
+                              : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-900'
+                          }`}
+                        >
+                          {formatWholeTaka(val)} ৳
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
+
+              {/* Built-in always-numeric Kiosk Keypad (guaranteed 0-9 on every phone) */}
+              {!useNativeKeyboard ? (
+                <NumericKeypad
+                  activeLabel={activeField === 'MOBILE' ? 'মোবাইল নম্বর' : 'টাকার পরিমাণ'}
+                  onDigit={handleDigit}
+                  onBackspace={handleBackspace}
+                  onClear={handleClear}
+                  onSwitchToNativeKeyboard={handleSwitchToNative}
+                />
+              ) : (
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => setUseNativeKeyboard(false)}
+                    className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-3 py-2 rounded-xl transition-colors"
+                  >
+                    <Keyboard className="w-4 h-4" />
+                    বড় নম্বর কী-প্যাড দেখুন
+                  </button>
+                </div>
+              )}
 
               {error && (
                 <div
@@ -231,7 +368,7 @@ export const ServiceFlowModal: React.FC<ServiceFlowModalProps> = ({
               </button>
             </form>
           ) : (
-            <div className="space-y-5">
+            <div className="bg-white rounded-3xl border border-emerald-900/10 p-5 sm:p-6 shadow-xs space-y-5">
               <div className="text-center">
                 <h4 className="text-lg font-bold text-[#0f1f18]">
                   অনুরোধ জমা দেওয়ার আগে তথ্য মিলিয়ে নিন
@@ -304,6 +441,7 @@ export const ServiceFlowModal: React.FC<ServiceFlowModalProps> = ({
                   onClick={() => {
                     setError('');
                     setStep('INPUT');
+                    scrollTopSmooth();
                   }}
                   className="h-14 px-5 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-sm flex items-center gap-1.5 transition-colors disabled:opacity-50 shrink-0"
                 >

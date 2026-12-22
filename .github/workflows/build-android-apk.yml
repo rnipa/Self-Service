@@ -176,6 +176,17 @@ jobs:
                       f'    <uses-permission android:name="{perm}" />\n</manifest>',
                   )
 
+          # Required on Android 11+ (API 30+) so APK can discover Google/device TextToSpeech engine
+          if "android.intent.action.TTS_SERVICE" not in manifest:
+              tts_query = (
+                  '    <queries>\n'
+                  '        <intent>\n'
+                  '            <action android:name="android.intent.action.TTS_SERVICE" />\n'
+                  '        </intent>\n'
+                  '    </queries>\n'
+              )
+              manifest = manifest.replace("</manifest>", tts_query + "</manifest>", 1)
+
           if "android:usesCleartextTraffic" in manifest:
               manifest = re.sub(
                   r'android:usesCleartextTraffic="[^"]*"',
@@ -197,8 +208,13 @@ jobs:
           main_activity_java = """
           package com.rubaiyapharmacy.selfservice;
 
+          import android.media.AudioAttributes;
           import android.os.Bundle;
+          import android.speech.tts.TextToSpeech;
+          import android.speech.tts.UtteranceProgressListener;
+          import android.speech.tts.Voice;
           import android.view.WindowManager;
+          import android.webkit.JavascriptInterface;
           import android.webkit.WebSettings;
           import android.webkit.WebView;
           import androidx.activity.OnBackPressedCallback;
@@ -206,8 +222,18 @@ jobs:
           import androidx.core.view.WindowInsetsCompat;
           import androidx.core.view.WindowInsetsControllerCompat;
           import com.getcapacitor.BridgeActivity;
+          import java.util.Locale;
+          import java.util.Set;
 
           public class MainActivity extends BridgeActivity {
+              private TextToSpeech nativeTts;
+              private volatile boolean ttsReady = false;
+              private String pendingText = null;
+              private String pendingGender = "FEMALE";
+              private float pendingRate = 0.90f;
+              private float pendingPitch = 1.0f;
+              private String pendingUtteranceId = null;
+
               @Override
               protected void onCreate(Bundle savedInstanceState) {
                   super.onCreate(savedInstanceState);
@@ -218,7 +244,10 @@ jobs:
                   // True immersive fullscreen (hides status bar & navigation bar)
                   applyImmersiveFullscreen();
 
-                  // Maximize localStorage & cache speed in WebView
+                  // Initialize native Android TextToSpeech so Bengali voice works 100% offline in APK
+                  initNativeTts();
+
+                  // Maximize localStorage, media playback & attach native TTS bridge in WebView
                   if (getBridge() != null && getBridge().getWebView() != null) {
                       WebView webView = getBridge().getWebView();
                       WebSettings settings = webView.getSettings();
@@ -226,6 +255,7 @@ jobs:
                       settings.setDatabaseEnabled(true);
                       settings.setCacheMode(WebSettings.LOAD_DEFAULT);
                       settings.setMediaPlaybackRequiresUserGesture(false);
+                      webView.addJavascriptInterface(new RubaiyaTtsBridge(), "RubaiyaNativeTTS");
                   }
 
                   // Prevent accidental exit from kiosk via hardware back button
@@ -239,12 +269,188 @@ jobs:
                   });
               }
 
+              private void initNativeTts() {
+                  try {
+                      nativeTts = new TextToSpeech(getApplicationContext(), status -> {
+                          if (status == TextToSpeech.SUCCESS && nativeTts != null) {
+                              AudioAttributes attrs = new AudioAttributes.Builder()
+                                  .setUsage(AudioAttributes.USAGE_MEDIA)
+                                  .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                  .build();
+                              nativeTts.setAudioAttributes(attrs);
+
+                              int res = nativeTts.setLanguage(new Locale("bn", "BD"));
+                              if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
+                                  res = nativeTts.setLanguage(new Locale("bn", "IN"));
+                              }
+                              if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
+                                  nativeTts.setLanguage(new Locale("bn"));
+                              }
+
+                              nativeTts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                                  @Override
+                                  public void onStart(String utteranceId) {
+                                      emitTtsEvent("start", utteranceId);
+                                  }
+
+                                  @Override
+                                  public void onDone(String utteranceId) {
+                                      emitTtsEvent("done", utteranceId);
+                                  }
+
+                                  @Override
+                                  public void onError(String utteranceId) {
+                                      emitTtsEvent("error", utteranceId);
+                                  }
+                              });
+
+                              ttsReady = true;
+                              if (pendingText != null && !pendingText.isEmpty()) {
+                                  String text = pendingText;
+                                  String gender = pendingGender;
+                                  float rate = pendingRate;
+                                  float pitch = pendingPitch;
+                                  String uttId = pendingUtteranceId != null ? pendingUtteranceId : "utt-init";
+                                  pendingText = null;
+                                  pendingUtteranceId = null;
+                                  speakInternal(text, gender, rate, pitch, uttId);
+                              }
+                          }
+                      });
+                  } catch (Exception ignored) {
+                      ttsReady = false;
+                  }
+              }
+
+              private void selectBestBengaliVoice(String gender) {
+                  if (nativeTts == null) return;
+                  try {
+                      Set<Voice> voices = nativeTts.getVoices();
+                      if (voices == null || voices.isEmpty()) return;
+                      boolean wantMale = "MALE".equalsIgnoreCase(gender);
+                      String[] maleHints = new String[]{"bna", "bdb", "male", "man", "pradeep", "bashkar", "karim", "rohim", "tanmoy"};
+                      String[] femaleHints = new String[]{"female", "woman", "nabanita", "tanisha", "priya", "ananya", "kalpana"};
+                      String[] hints = wantMale ? maleHints : femaleHints;
+
+                      Voice bestMatched = null;
+                      Voice firstBnBd = null;
+                      Voice firstBn = null;
+                      for (Voice v : voices) {
+                          Locale loc = v.getLocale();
+                          if (loc == null) continue;
+                          String lang = loc.getLanguage() != null ? loc.getLanguage().toLowerCase(Locale.ROOT) : "";
+                          if (!"bn".equals(lang)) continue;
+                          if (firstBn == null) firstBn = v;
+                          String country = loc.getCountry() != null ? loc.getCountry().toUpperCase(Locale.ROOT) : "";
+                          if ("BD".equals(country) && firstBnBd == null) firstBnBd = v;
+                          String name = v.getName() != null ? v.getName().toLowerCase(Locale.ROOT) : "";
+                          for (String hint : hints) {
+                              if (name.contains(hint)) {
+                                  bestMatched = v;
+                                  break;
+                              }
+                          }
+                          if (bestMatched != null) break;
+                      }
+                      Voice target = bestMatched != null ? bestMatched : (firstBnBd != null ? firstBnBd : firstBn);
+                      if (target != null) {
+                          nativeTts.setVoice(target);
+                      }
+                  } catch (Exception ignored) {
+                      // Keep engine default voice
+                  }
+              }
+
+              private boolean speakInternal(String text, String gender, float rate, float pitch, String utteranceId) {
+                  if (nativeTts == null || text == null || text.trim().isEmpty()) return false;
+                  if (!ttsReady) {
+                      pendingText = text;
+                      pendingGender = gender;
+                      pendingRate = rate;
+                      pendingPitch = pitch;
+                      pendingUtteranceId = utteranceId;
+                      return true;
+                  }
+                  try {
+                      selectBestBengaliVoice(gender);
+                      nativeTts.setSpeechRate(Math.max(0.5f, Math.min(1.5f, rate)));
+                      nativeTts.setPitch(Math.max(0.6f, Math.min(1.4f, pitch)));
+                      Bundle params = new Bundle();
+                      params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f);
+                      String safeId = (utteranceId != null && !utteranceId.isEmpty())
+                          ? utteranceId
+                          : String.valueOf(System.currentTimeMillis());
+                      int result = nativeTts.speak(text.trim(), TextToSpeech.QUEUE_FLUSH, params, safeId);
+                      return result == TextToSpeech.SUCCESS;
+                  } catch (Exception ignored) {
+                      return false;
+                  }
+              }
+
+              private void emitTtsEvent(String type, String utteranceId) {
+                  runOnUiThread(() -> {
+                      try {
+                          if (getBridge() != null && getBridge().getWebView() != null) {
+                              String safeId = utteranceId == null ? "" : utteranceId.replace("'", "");
+                              String js = "if (window.__rubaiyaNativeTtsEvent) window.__rubaiyaNativeTtsEvent('" + type + "','" + safeId + "');";
+                              getBridge().getWebView().evaluateJavascript(js, null);
+                          }
+                      } catch (Exception ignored) {
+                          // Never crash host activity from JS event emission
+                      }
+                  });
+              }
+
+              public class RubaiyaTtsBridge {
+                  @JavascriptInterface
+                  public boolean isAvailable() {
+                      return nativeTts != null;
+                  }
+
+                  @JavascriptInterface
+                  public boolean isReady() {
+                      return ttsReady;
+                  }
+
+                  @JavascriptInterface
+                  public boolean speak(String text, String gender, float rate, float pitch, String utteranceId) {
+                      return speakInternal(text, gender, rate, pitch, utteranceId);
+                  }
+
+                  @JavascriptInterface
+                  public void stop() {
+                      pendingText = null;
+                      pendingUtteranceId = null;
+                      if (nativeTts != null) {
+                          try {
+                              nativeTts.stop();
+                          } catch (Exception ignored) {
+                              // Ignore stop errors
+                          }
+                      }
+                  }
+              }
+
               @Override
               public void onWindowFocusChanged(boolean hasFocus) {
                   super.onWindowFocusChanged(hasFocus);
                   if (hasFocus) {
                       applyImmersiveFullscreen();
                   }
+              }
+
+              @Override
+              public void onDestroy() {
+                  if (nativeTts != null) {
+                      try {
+                          nativeTts.stop();
+                          nativeTts.shutdown();
+                      } catch (Exception ignored) {
+                          // Ignore shutdown errors
+                      }
+                      nativeTts = null;
+                  }
+                  super.onDestroy();
               }
 
               private void applyImmersiveFullscreen() {

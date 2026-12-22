@@ -16,8 +16,48 @@ let fallbackTimer: number | null = null;
 let abortController: AbortController | null = null;
 let apiAvailable = true;
 let ttsCooldownUntilMs = 0;
+let nativeTtsFallbackTimer: number | null = null;
+let activeNativeUtteranceId = '';
+let voiceActivityListener: ((speaking: boolean) => void) | null = null;
 
 export type VoicePlaybackStatus = 'ok' | 'rate_limited' | 'fallback';
+
+interface RubaiyaNativeTtsInterface {
+  isAvailable: () => boolean;
+  isReady: () => boolean;
+  speak: (text: string, gender: string, rate: number, pitch: number, utteranceId: string) => boolean;
+  stop: () => void;
+}
+
+declare global {
+  interface Window {
+    RubaiyaNativeTTS?: RubaiyaNativeTtsInterface;
+    __rubaiyaNativeTtsEvent?: (type: string, utteranceId: string) => void;
+  }
+}
+
+export function setVoiceActivityListener(listener: ((speaking: boolean) => void) | null): void {
+  voiceActivityListener = listener;
+}
+
+function notifyVoiceSpeaking(speaking: boolean): void {
+  try {
+    voiceActivityListener?.(speaking);
+  } catch {
+    // Never disrupt audio flow
+  }
+}
+
+function getNativeAndroidTts(): RubaiyaNativeTtsInterface | null {
+  if (typeof window === 'undefined') return null;
+  const bridge = window.RubaiyaNativeTTS;
+  if (!bridge || typeof bridge.speak !== 'function') return null;
+  try {
+    return bridge.isAvailable() ? bridge : null;
+  } catch {
+    return null;
+  }
+}
 
 function getTtsCooldownUntilMs(): number {
   if (ttsCooldownUntilMs > Date.now()) return ttsCooldownUntilMs;
@@ -138,6 +178,21 @@ export function stopVoice(): void {
     fallbackTimer = null;
   }
 
+  if (nativeTtsFallbackTimer !== null) {
+    window.clearTimeout(nativeTtsFallbackTimer);
+    nativeTtsFallbackTimer = null;
+  }
+  activeNativeUtteranceId = '';
+
+  const nativeTts = getNativeAndroidTts();
+  if (nativeTts) {
+    try {
+      nativeTts.stop();
+    } catch {
+      // Ignore native stop errors
+    }
+  }
+
   if (abortController) {
     abortController.abort();
     abortController = null;
@@ -170,6 +225,8 @@ export function stopVoice(): void {
       // Ignore synthesis cancel errors
     }
   }
+
+  notifyVoiceSpeaking(false);
 }
 
 function selectBrowserVoice(gender: VoiceGender): SpeechSynthesisVoice | null {
@@ -207,16 +264,28 @@ function selectBrowserVoice(gender: VoiceGender): SpeechSynthesisVoice | null {
  * Splits text by natural sentence breaks and adds a brief post-cancel delay to prevent Android syllable clipping.
  */
 function speakBrowserFallback(text: string, gender: VoiceGender, playbackId: number): void {
-  if (!canUseBrowserTts()) return;
+  if (!canUseBrowserTts()) {
+    notifyVoiceSpeaking(false);
+    return;
+  }
 
   const sentences = text
     .split(/(?<=[।!?])\s+/)
     .map((s) => s.trim())
     .filter(Boolean);
-  if (sentences.length === 0) return;
+  if (sentences.length === 0) {
+    notifyVoiceSpeaking(false);
+    return;
+  }
+
+  notifyVoiceSpeaking(true);
 
   const speakNext = (idx: number) => {
-    if (playbackId !== activePlaybackId || idx >= sentences.length) return;
+    if (playbackId !== activePlaybackId) return;
+    if (idx >= sentences.length) {
+      notifyVoiceSpeaking(false);
+      return;
+    }
     try {
       const utterance = new SpeechSynthesisUtterance(sentences[idx]);
       const voice = selectBrowserVoice(gender);
@@ -242,7 +311,7 @@ function speakBrowserFallback(text: string, gender: VoiceGender, playbackId: num
 
       window.speechSynthesis.speak(utterance);
     } catch {
-      // Never disrupt kiosk flow
+      notifyVoiceSpeaking(false);
     }
   };
 
@@ -255,6 +324,54 @@ function speakBrowserFallback(text: string, gender: VoiceGender, playbackId: num
   fallbackTimer = window.setTimeout(() => speakNext(0), 120);
 }
 
+/**
+ * Uses the native Android TextToSpeech JavaScript bridge inside the Capacitor APK.
+ * Plays 100% offline in Bengali on phone speakers & Bluetooth speakers (unlike WebView speechSynthesis).
+ */
+function speakViaNativeAndroidTts(text: string, gender: VoiceGender, playbackId: number): boolean {
+  const nativeTts = getNativeAndroidTts();
+  if (!nativeTts || playbackId !== activePlaybackId) return false;
+
+  const uttId = `rubaiya-${playbackId}-${Date.now()}`;
+  activeNativeUtteranceId = uttId;
+
+  window.__rubaiyaNativeTtsEvent = (type: string, eventId: string) => {
+    if (eventId !== activeNativeUtteranceId) return;
+    if (type === 'start') {
+      notifyVoiceSpeaking(true);
+    } else if (type === 'done' || type === 'error') {
+      if (nativeTtsFallbackTimer !== null) {
+        window.clearTimeout(nativeTtsFallbackTimer);
+        nativeTtsFallbackTimer = null;
+      }
+      activeNativeUtteranceId = '';
+      notifyVoiceSpeaking(false);
+    }
+  };
+
+  const rate = 0.9;
+  const pitch = gender === 'MALE' ? 0.88 : 1.03;
+
+  try {
+    const ok = nativeTts.speak(text, gender, rate, pitch, uttId);
+    if (ok) {
+      notifyVoiceSpeaking(true);
+      // Safety timer in case Android TTS engine skips callback
+      const estMs = Math.min(20000, Math.max(3500, text.length * 130));
+      nativeTtsFallbackTimer = window.setTimeout(() => {
+        if (activeNativeUtteranceId === uttId) {
+          activeNativeUtteranceId = '';
+          notifyVoiceSpeaking(false);
+        }
+      }, estMs);
+      return true;
+    }
+  } catch {
+    // Fall through to browser fallback
+  }
+  return false;
+}
+
 async function playWavBlob(blob: Blob, playbackId: number): Promise<boolean> {
   if (playbackId !== activePlaybackId) return true;
   try {
@@ -263,6 +380,7 @@ async function playWavBlob(blob: Blob, playbackId: number): Promise<boolean> {
     const audio = new Audio(objectUrl);
     activeAudioEl = audio;
     audio.preload = 'auto';
+    notifyVoiceSpeaking(true);
 
     await new Promise<void>((resolve, reject) => {
       audio.onended = () => {
@@ -273,6 +391,7 @@ async function playWavBlob(blob: Blob, playbackId: number): Promise<boolean> {
           URL.revokeObjectURL(objectUrl);
           activeObjectUrl = null;
         }
+        notifyVoiceSpeaking(false);
         resolve();
       };
       audio.onerror = () => {
@@ -294,6 +413,7 @@ async function playWavBlob(blob: Blob, playbackId: number): Promise<boolean> {
       activeObjectUrl = null;
     }
     activeAudioEl = null;
+    notifyVoiceSpeaking(false);
     return false;
   }
 }
@@ -303,6 +423,10 @@ async function fetchNaturalTtsWav(
   gender: VoiceGender,
   signal: AbortSignal
 ): Promise<{ blob: Blob | null; status: VoicePlaybackStatus }> {
+  // Static Capacitor APK has no local /api/tts server — use native Android TTS directly
+  if (getNativeAndroidTts()) {
+    return { blob: null, status: 'fallback' };
+  }
   if (!apiAvailable || typeof fetch === 'undefined') {
     return { blob: null, status: 'fallback' };
   }
@@ -340,6 +464,14 @@ async function fetchNaturalTtsWav(
       return { blob: null, status: 'fallback' };
     }
     if (!res.ok) return { blob: null, status: 'fallback' };
+
+    // Guard against SPA/Capacitor fallback returning 200 text/html (index.html) instead of WAV audio
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
+    if (!contentType.includes('audio')) {
+      apiAvailable = false;
+      return { blob: null, status: 'fallback' };
+    }
+
     const blob = await res.blob();
     return blob.size > 44
       ? { blob, status: 'ok' }
@@ -380,7 +512,14 @@ async function speakBnInternal(
     if (ok || playbackId !== activePlaybackId) return 'ok';
   }
 
-  // 2. Fetch natural studio-quality Bengali WAV from server /api/tts (respects 429 cooldown)
+  // 2. Inside Android APK, go straight to native Android TextToSpeech (100% offline & reliable!)
+  if (getNativeAndroidTts()) {
+    if (speakViaNativeAndroidTts(clean, gender, playbackId)) {
+      return 'ok';
+    }
+  }
+
+  // 3. On Web, fetch natural studio-quality Bengali WAV from server /api/tts (respects 429 cooldown)
   const controller = new AbortController();
   abortController = controller;
   const result = await fetchNaturalTtsWav(clean, gender, controller.signal);
@@ -395,7 +534,7 @@ async function speakBnInternal(
     if (ok || playbackId !== activePlaybackId) return 'ok';
   }
 
-  // 3. Smooth sentence-queued fallback for offline / rate-limited / standalone APK without backend
+  // 4. Smooth sentence-queued fallback for offline / rate-limited / standalone browser
   speakBrowserFallback(clean, gender, playbackId);
   return result.status;
 }

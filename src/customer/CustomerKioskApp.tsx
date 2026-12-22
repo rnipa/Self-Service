@@ -9,7 +9,19 @@ import { formatBdtBn, toDate } from '../lib/bn';
 import { BRAND_ASSETS, DEFAULT_APP_NAME, DEFAULT_BUSINESS_NAME } from '../lib/constants';
 import { CACHE_KEYS, readCache, writeCache } from '../lib/cache';
 import { setKioskModeLocked } from '../lib/kioskLock';
-import { speakBn, stopVoice, syncVoiceSettingsFromAdmin, useVoiceEnabled } from '../lib/voiceGuide';
+import {
+  setBgMusicDucked,
+  startBgMusic,
+  stopBgMusic,
+  unlockBgMusicAudio,
+} from '../lib/ambientMusic';
+import {
+  setVoiceActivityListener,
+  speakBn,
+  stopVoice,
+  syncVoiceSettingsFromAdmin,
+  useVoiceEnabled,
+} from '../lib/voiceGuide';
 import {
   getLanConfig,
   LAN_CONFIG_CHANGED_EVENT,
@@ -278,10 +290,11 @@ export const CustomerKioskApp: React.FC<CustomerKioskAppProps> = ({ onExitKiosk 
     }
   };
 
-  // Auto-hide Chrome address bar on the very first customer interaction
+  // Auto-hide Chrome address bar & unlock ambient audio on the very first customer interaction
   useEffect(() => {
     const onFirstGesture = () => {
       void enterFullscreen();
+      unlockBgMusicAudio();
     };
     window.addEventListener('pointerdown', onFirstGesture, { once: true, passive: true });
     return () => {
@@ -474,6 +487,35 @@ export const CustomerKioskApp: React.FC<CustomerKioskAppProps> = ({ onExitKiosk 
       syncVoiceSettingsFromAdmin({ voiceEnabled: settings.voiceEnabled });
     }
   }, [settings]);
+
+  // Connect voice activity listener so background music ducks smoothly during speech
+  useEffect(() => {
+    setVoiceActivityListener((speaking) => {
+      setBgMusicDucked(speaking);
+    });
+    return () => {
+      setVoiceActivityListener(null);
+      stopBgMusic();
+    };
+  }, []);
+
+  // Sync Admin-controlled calm pharmacy background music (default OFF)
+  const bgMusicEnabled = Boolean(settings?.bgMusicEnabled);
+  const bgMusicTrack = settings?.bgMusicTrack || 'calm_chime';
+  const bgMusicVolume = settings?.bgMusicVolume ?? 25;
+  const bgMusicCustomUrl = settings?.bgMusicCustomUrl || '';
+
+  useEffect(() => {
+    if (!bgMusicEnabled) {
+      stopBgMusic();
+      return;
+    }
+    startBgMusic({
+      track: bgMusicTrack,
+      volumePercent: bgMusicVolume,
+      customUrl: bgMusicCustomUrl,
+    });
+  }, [bgMusicEnabled, bgMusicTrack, bgMusicVolume, bgMusicCustomUrl]);
 
   // Announce kiosk transaction status transitions aloud once per status
   useEffect(() => {

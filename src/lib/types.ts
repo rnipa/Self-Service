@@ -27,6 +27,7 @@ export interface AdminUser {
 }
 
 export type VoiceGender = 'FEMALE' | 'MALE';
+export type BgMusicTrack = 'calm_chime' | 'warm_piano' | 'nature_breeze' | 'soft_lounge';
 
 export interface AppSettings {
   businessName: string;
@@ -44,6 +45,10 @@ export interface AppSettings {
   voiceGender?: VoiceGender;
   adAnnouncementVoiceEnabled?: boolean;
   adAnnouncementIntervalMinutes?: number;
+  bgMusicEnabled?: boolean;
+  bgMusicTrack?: BgMusicTrack;
+  bgMusicVolume?: number;
+  bgMusicCustomUrl?: string;
   updatedAt?: Timestamp | Date;
 }
 

@@ -35,6 +35,10 @@
         "voiceGender": { "type": "string", "enum": ["FEMALE", "MALE"] },
         "adAnnouncementVoiceEnabled": { "type": "boolean" },
         "adAnnouncementIntervalMinutes": { "type": "number" },
+        "bgMusicEnabled": { "type": "boolean" },
+        "bgMusicTrack": { "type": "string", "enum": ["calm_chime", "warm_piano", "nature_breeze", "soft_lounge"] },
+        "bgMusicVolume": { "type": "number" },
+        "bgMusicCustomUrl": { "type": "string", "maxLength": 500 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["businessName", "appName", "autoReturnSeconds", "bannerDefaultDurationSec", "soundEnabled", "updatedAt"]

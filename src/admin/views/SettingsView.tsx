@@ -1,11 +1,16 @@
 import React, { useEffect, useState } from 'react';
-import { Bell, CloudUpload, History, Lock, RefreshCw, Save, Send, ShieldCheck, Smartphone, Unlock, Volume2, Wifi, WifiOff } from 'lucide-react';
+import { Bell, CloudUpload, History, Lock, Music, RefreshCw, Save, Send, ShieldCheck, Smartphone, Square, Unlock, Volume2, Wifi, WifiOff } from 'lucide-react';
 import {
   type AdminNotificationPermission,
   getAdminNotificationPermission,
   requestAdminNotificationPermission,
   sendTestAdminNotification,
 } from '../../lib/adminNotifications';
+import {
+  BG_MUSIC_TRACKS,
+  startBgMusic,
+  stopBgMusic,
+} from '../../lib/ambientMusic';
 import { formatDateTimeBn, playNotificationChime, toBnDigits } from '../../lib/bn';
 import { DEFAULT_APP_NAME, DEFAULT_BUSINESS_NAME } from '../../lib/constants';
 import { forceUnlockKiosk, saveAppSettings } from '../../lib/db';
@@ -18,7 +23,7 @@ import {
   type LanHealthResult,
 } from '../../lib/lanSync';
 import { previewVoice, stopVoice, syncVoiceSettingsFromAdmin } from '../../lib/voiceGuide';
-import type { AppSettings, AuditLogEntry, VoiceGender } from '../../lib/types';
+import type { AppSettings, AuditLogEntry, BgMusicTrack, VoiceGender } from '../../lib/types';
 
 interface SettingsViewProps {
   settings: AppSettings | null;
@@ -59,9 +64,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     voiceGender: settings?.voiceGender === 'MALE' ? 'MALE' : 'FEMALE',
     adAnnouncementVoiceEnabled: settings?.adAnnouncementVoiceEnabled !== false,
     adAnnouncementIntervalMinutes: settings?.adAnnouncementIntervalMinutes ?? 5,
+    bgMusicEnabled: Boolean(settings?.bgMusicEnabled),
+    bgMusicTrack: settings?.bgMusicTrack || 'calm_chime',
+    bgMusicVolume: settings?.bgMusicVolume ?? 25,
+    bgMusicCustomUrl: settings?.bgMusicCustomUrl || '',
   });
   const [newKioskPin, setNewKioskPin] = useState('');
   const [saving, setSaving] = useState(false);
+  const [previewingMusic, setPreviewingMusic] = useState(false);
   const [notifPerm, setNotifPerm] = useState<AdminNotificationPermission>('prompt');
   const [testingNotif, setTestingNotif] = useState(false);
   const [lanDraft, setLanDraft] = useState(() => getLanConfig());
@@ -71,6 +81,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   useEffect(() => {
     void getAdminNotificationPermission().then(setNotifPerm);
+    return () => {
+      stopBgMusic();
+    };
   }, []);
 
   useEffect(() => {
@@ -91,6 +104,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       voiceGender: settings.voiceGender === 'MALE' ? 'MALE' : 'FEMALE',
       adAnnouncementVoiceEnabled: settings.adAnnouncementVoiceEnabled !== false,
       adAnnouncementIntervalMinutes: settings.adAnnouncementIntervalMinutes ?? 5,
+      bgMusicEnabled: Boolean(settings.bgMusicEnabled),
+      bgMusicTrack: settings.bgMusicTrack || 'calm_chime',
+      bgMusicVolume: settings.bgMusicVolume ?? 25,
+      bgMusicCustomUrl: settings.bgMusicCustomUrl || '',
     });
   }, [settings]);
 
@@ -99,6 +116,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     const cleanedPin = normalizeKioskPin(newKioskPin);
     if (cleanedPin && cleanedPin.length < 4) {
       onToast('কাস্টমার মোড এক্সিট পাসওয়ার্ড কমপক্ষে ৪ অক্ষর বা সংখ্যার হতে হবে।', 'error');
+      return;
+    }
+    const trimmedAudioUrl = (draft.bgMusicCustomUrl || '').trim();
+    if (trimmedAudioUrl && !/^https:\/\/.+/i.test(trimmedAudioUrl)) {
+      onToast('কাস্টম ব্যাকগ্রাউন্ড মিউজিকের লিংক অবশ্যই https:// দিয়ে শুরু হতে হবে।', 'error');
       return;
     }
 
@@ -393,6 +415,131 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   />
                 </div>
               )}
+            </div>
+          </div>
+
+          {/* Calm Pharmacy Background Music Settings */}
+          <div className="rounded-2xl border border-teal-200 bg-teal-50/45 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-sm font-bold text-teal-950">
+                <Music className="w-4 h-4 text-teal-700" />
+                <span>হালকা ব্যাকগ্রাউন্ড মিউজিক (ফার্মেসি অ্যাম্বিয়েন্ট)</span>
+              </div>
+              <label className="flex items-center gap-2 text-xs font-bold text-teal-900 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(draft.bgMusicEnabled)}
+                  onChange={(e) => setDraft({ ...draft, bgMusicEnabled: e.target.checked })}
+                  className="w-4 h-4 accent-teal-700"
+                />
+                {draft.bgMusicEnabled ? 'চালু আছে' : 'বন্ধ আছে'}
+              </label>
+            </div>
+
+            <p className="text-[11px] text-slate-600 leading-relaxed">
+              ফার্মেসির শান্ত পরিবেশের জন্য এটি ডিফল্টভাবে বন্ধ থাকে—প্রয়োজন হলে চালু করুন। বাংলা ভয়েস নির্দেশনা বা ঘোষণা চললে মিউজিকের ভলিউম অটোমেটিক কমে যাবে।
+            </p>
+
+            <div className="grid sm:grid-cols-2 gap-2.5">
+              {BG_MUSIC_TRACKS.map((track) => {
+                const selected = (draft.bgMusicTrack || 'calm_chime') === track.id;
+                return (
+                  <button
+                    key={track.id}
+                    type="button"
+                    onClick={() => {
+                      const nextTrack: BgMusicTrack = track.id;
+                      setDraft({ ...draft, bgMusicTrack: nextTrack });
+                      if (previewingMusic) {
+                        startBgMusic({
+                          track: nextTrack,
+                          volumePercent: draft.bgMusicVolume ?? 25,
+                          customUrl: '',
+                        });
+                      }
+                    }}
+                    className={`text-left rounded-xl border-2 p-3 transition-all ${
+                      selected
+                        ? 'border-teal-700 bg-white shadow-xs'
+                        : 'border-slate-200 bg-white/75 hover:border-teal-300'
+                    }`}
+                  >
+                    <span className="block text-xs font-extrabold text-[#0f1f18]">
+                      {track.titleBn}
+                    </span>
+                    <span className="block text-[11px] text-slate-500 mt-0.5">
+                      {track.subtitleBn}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="text-xs font-semibold text-teal-950 whitespace-nowrap">
+                ভলিউম: <span className="tabular-nums">{toBnDigits(draft.bgMusicVolume ?? 25)}%</span>
+              </label>
+              <input
+                type="range"
+                min={5}
+                max={80}
+                step={5}
+                value={draft.bgMusicVolume ?? 25}
+                onChange={(e) => {
+                  const vol = Number(e.target.value) || 25;
+                  setDraft({ ...draft, bgMusicVolume: vol });
+                  if (previewingMusic) {
+                    startBgMusic({
+                      track: draft.bgMusicTrack || 'calm_chime',
+                      volumePercent: vol,
+                      customUrl: draft.bgMusicCustomUrl || '',
+                    });
+                  }
+                }}
+                className="flex-1 min-w-[140px] accent-teal-700"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  if (previewingMusic) {
+                    stopBgMusic();
+                    setPreviewingMusic(false);
+                  } else {
+                    startBgMusic({
+                      track: draft.bgMusicTrack || 'calm_chime',
+                      volumePercent: draft.bgMusicVolume ?? 25,
+                      customUrl: draft.bgMusicCustomUrl || '',
+                    });
+                    setPreviewingMusic(true);
+                  }
+                }}
+                className="h-9 px-3.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors shrink-0"
+              >
+                {previewingMusic ? (
+                  <>
+                    <Square className="w-3.5 h-3.5" />
+                    থামান
+                  </>
+                ) : (
+                  <>
+                    <Music className="w-3.5 h-3.5" />
+                    শুনে দেখুন
+                  </>
+                )}
+              </button>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-semibold text-teal-950 mb-1">
+                কাস্টম মিউজিক লিংক (ঐচ্ছিক — সরাসরি https:// MP3 লিংক)
+              </label>
+              <input
+                type="url"
+                placeholder="ফাঁকা রাখলে উপরের বিল্ট-ইন শান্ত মিউজিক বাজবে"
+                value={draft.bgMusicCustomUrl || ''}
+                onChange={(e) => setDraft({ ...draft, bgMusicCustomUrl: e.target.value })}
+                className="w-full h-10 px-3 rounded-xl border border-teal-200 bg-white text-xs font-mono"
+              />
             </div>
           </div>
 

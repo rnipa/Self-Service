@@ -1019,6 +1019,17 @@ export async function saveAppSettings(
         1,
         Math.min(60, Math.round(settings.adAnnouncementIntervalMinutes ?? 5))
       ),
+      bgMusicEnabled: Boolean(settings.bgMusicEnabled),
+      bgMusicTrack:
+        settings.bgMusicTrack === 'warm_piano' ||
+        settings.bgMusicTrack === 'nature_breeze' ||
+        settings.bgMusicTrack === 'soft_lounge'
+          ? settings.bgMusicTrack
+          : 'calm_chime',
+      bgMusicVolume: Math.max(5, Math.min(80, Math.round(settings.bgMusicVolume ?? 25))),
+      bgMusicCustomUrl: /^https:\/\/.+/i.test((settings.bgMusicCustomUrl || '').trim())
+        ? (settings.bgMusicCustomUrl || '').trim().slice(0, 500)
+        : '',
       updatedAt: serverTimestamp(),
     });
     await logAdminAction(adminUid, adminEmail, 'SETTINGS_UPDATED', 'অ্যাপ সেটিংস আপডেট করা হয়েছে');

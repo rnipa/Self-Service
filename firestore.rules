@@ -74,7 +74,7 @@ service cloud.firestore {
 
     function isValidAppSettings(data) {
       return data.keys().hasAll(['businessName', 'appName', 'autoReturnSeconds', 'bannerDefaultDurationSec', 'soundEnabled', 'updatedAt'])
-        && data.keys().hasOnly(['businessName', 'appName', 'tagline', 'contactPhone', 'address', 'autoReturnSeconds', 'bannerDefaultDurationSec', 'idleAdTimeoutMinutes', 'fullScreenAdEnabled', 'kioskExitPinHash', 'soundEnabled', 'voiceEnabled', 'voiceGender', 'adAnnouncementVoiceEnabled', 'adAnnouncementIntervalMinutes', 'updatedAt'])
+        && data.keys().hasOnly(['businessName', 'appName', 'tagline', 'contactPhone', 'address', 'autoReturnSeconds', 'bannerDefaultDurationSec', 'idleAdTimeoutMinutes', 'fullScreenAdEnabled', 'kioskExitPinHash', 'soundEnabled', 'voiceEnabled', 'voiceGender', 'adAnnouncementVoiceEnabled', 'adAnnouncementIntervalMinutes', 'bgMusicEnabled', 'bgMusicTrack', 'bgMusicVolume', 'bgMusicCustomUrl', 'updatedAt'])
         && data.businessName is string && data.businessName.size() >= 1 && data.businessName.size() <= 120
         && data.appName is string && data.appName.size() >= 1 && data.appName.size() <= 120
         && isOptionalString(data, 'tagline', 200)
@@ -90,6 +90,10 @@ service cloud.firestore {
         && (!('voiceGender' in data) || data.voiceGender in ['FEMALE', 'MALE'])
         && (!('adAnnouncementVoiceEnabled' in data) || data.adAnnouncementVoiceEnabled is bool)
         && (!('adAnnouncementIntervalMinutes' in data) || (data.adAnnouncementIntervalMinutes is number && data.adAnnouncementIntervalMinutes >= 1 && data.adAnnouncementIntervalMinutes <= 60))
+        && (!('bgMusicEnabled' in data) || data.bgMusicEnabled is bool)
+        && (!('bgMusicTrack' in data) || data.bgMusicTrack in ['calm_chime', 'warm_piano', 'nature_breeze', 'soft_lounge'])
+        && (!('bgMusicVolume' in data) || (data.bgMusicVolume is number && data.bgMusicVolume >= 5 && data.bgMusicVolume <= 80))
+        && (!('bgMusicCustomUrl' in data) || (data.bgMusicCustomUrl is string && data.bgMusicCustomUrl.size() <= 500 && (data.bgMusicCustomUrl == '' || data.bgMusicCustomUrl.matches('^https://.*'))))
         && data.updatedAt is timestamp;
     }
 

@@ -268,16 +268,59 @@ jobs:
           print("Android customization completed successfully.")
           PY
 
-      - name: Sync web bundle and configure Google-only SocialLogin
+      - name: Configure Google-only SocialLogin and sync Android project
         run: |
-          npx cap sync android
+          mkdir -p android
+          touch android/gradle.properties
+          # Remove any duplicate socialLogin lines, then write Google-only flags BEFORE cap sync
+          grep -v '^socialLogin\.' android/gradle.properties > /tmp/gradle.properties.tmp || true
+          mv /tmp/gradle.properties.tmp android/gradle.properties
           cat >> android/gradle.properties <<'PROPS'
 
           socialLogin.google.include=true
           socialLogin.facebook.include=false
           socialLogin.apple.include=false
           socialLogin.twitter.include=false
+          android.useAndroidX=true
+          android.enableJetifier=true
           PROPS
+
+          # Ensure Google Maven & Maven Central are present and strip any accidental dynamic Facebook SDK lookup
+          python3 - <<'PY'
+          import os, re
+
+          # Log plugin build.gradle header for transparency in CI logs
+          plugin_gradle = "node_modules/@capgo/capacitor-social-login/android/build.gradle"
+          if os.path.exists(plugin_gradle):
+              with open(plugin_gradle, "r", encoding="utf-8") as f:
+                  content = f.read()
+              # Double-check Facebook/Twitter/Apple dependencies are gated off when not requested
+              print("--- @capgo/capacitor-social-login android/build.gradle loaded ---")
+              for line in content.splitlines():
+                  if any(k in line for k in ("facebook", "twitter", "credentials", "googleid", "include", "minSdk", "compileSdk")):
+                      print("  ", line)
+
+          root_gradle = "android/build.gradle"
+          if os.path.exists(root_gradle):
+              with open(root_gradle, "r", encoding="utf-8") as f:
+                  rg = f.read()
+              if "mavenCentral()" not in rg or "google()" not in rg:
+                  print("Warning: google() or mavenCentral() missing in android/build.gradle")
+              # Guard against transitive resolution failures from unused Facebook/Twitter SDKs
+              guard = """
+          allprojects {
+              configurations.configureEach {
+                  exclude group: 'com.facebook.android'
+                  exclude group: 'com.twitter.sdk.android'
+              }
+          }
+          """
+              if "exclude group: 'com.facebook.android'" not in rg:
+                  with open(root_gradle, "a", encoding="utf-8") as f:
+                      f.write("\n" + guard + "\n")
+          PY
+
+          npx cap sync android
 
       - name: Configure optional persistent signing keystore
         env:
@@ -293,10 +336,27 @@ jobs:
 
       - name: Build Debug APK with Gradle
         run: |
+          set -o pipefail
           echo "sdk.dir=$ANDROID_HOME" > android/local.properties
           chmod +x android/gradlew
           cd android
-          ./gradlew assembleDebug --no-daemon --stacktrace
+          if ! ./gradlew assembleDebug --no-daemon --stacktrace 2>&1 | tee /tmp/gradle-build.log; then
+            echo "First Gradle attempt failed — retrying once with --refresh-dependencies..."
+            if ! ./gradlew assembleDebug --no-daemon --refresh-dependencies --stacktrace 2>&1 | tee /tmp/gradle-build.log; then
+              {
+                echo "### Gradle Build Error Details"
+                echo '```'
+                MATCHES="$(grep -nE -A 6 "FAILURE:|What went wrong:|Could not resolve|Could not find|Caused by:" /tmp/gradle-build.log || true)"
+                if [ -n "$MATCHES" ]; then
+                  printf '%s\n' "$MATCHES" | head -n 120
+                else
+                  tail -n 80 /tmp/gradle-build.log
+                fi
+                echo '```'
+              } >> "$GITHUB_STEP_SUMMARY"
+              exit 1
+            fi
+          fi
 
       - name: Stage APK file and print SHA-1 for Firebase Console
         run: |

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Bell, CloudUpload, History, Lock, Music, RefreshCw, Save, Send, ShieldCheck, Smartphone, Square, Unlock, Volume2, Wifi, WifiOff } from 'lucide-react';
+import { Bell, CloudUpload, Download, History, Lock, Music, RefreshCw, Save, Send, ShieldCheck, Smartphone, Square, Unlock, Volume2, Wifi, WifiOff } from 'lucide-react';
 import {
   type AdminNotificationPermission,
   getAdminNotificationPermission,
@@ -8,6 +8,7 @@ import {
 } from '../../lib/adminNotifications';
 import {
   BG_MUSIC_TRACKS,
+  cacheAllBgMusicTracks,
   startBgMusic,
   stopBgMusic,
 } from '../../lib/ambientMusic';
@@ -22,7 +23,14 @@ import {
   saveLanConfig,
   type LanHealthResult,
 } from '../../lib/lanSync';
-import { previewVoice, stopVoice, syncVoiceSettingsFromAdmin } from '../../lib/voiceGuide';
+import {
+  getLocalVoiceCacheCount,
+  previewVoice,
+  stopVoice,
+  syncCachedVoicePackFromServer,
+  syncVoiceSettingsFromAdmin,
+  type VoicePackSyncResult,
+} from '../../lib/voiceGuide';
 import type { AppSettings, AuditLogEntry, BgMusicTrack, VoiceGender } from '../../lib/types';
 
 interface SettingsViewProps {
@@ -71,7 +79,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   });
   const [newKioskPin, setNewKioskPin] = useState('');
   const [saving, setSaving] = useState(false);
+  const [savingMusic, setSavingMusic] = useState(false);
   const [previewingMusic, setPreviewingMusic] = useState(false);
+  const [syncingPack, setSyncingPack] = useState(false);
+  const [musicCachedCount, setMusicCachedCount] = useState<number>(0);
+  const [voiceCachedCount, setVoiceCachedCount] = useState<number>(0);
+  const [packStatus, setPackStatus] = useState<VoicePackSyncResult | null>(null);
   const [notifPerm, setNotifPerm] = useState<AdminNotificationPermission>('prompt');
   const [testingNotif, setTestingNotif] = useState(false);
   const [lanDraft, setLanDraft] = useState(() => getLanConfig());
@@ -81,6 +94,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   useEffect(() => {
     void getAdminNotificationPermission().then(setNotifPerm);
+    void cacheAllBgMusicTracks().then((res) => setMusicCachedCount(res.cached));
+    void getLocalVoiceCacheCount().then(setVoiceCachedCount);
     return () => {
       stopBgMusic();
     };
@@ -139,6 +154,69 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       onToast(getFriendlyBnError(err), 'error');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleApplyMusicLive = async (
+    overrides?: Partial<
+      Pick<AppSettings, 'bgMusicEnabled' | 'bgMusicTrack' | 'bgMusicVolume' | 'bgMusicCustomUrl'>
+    >
+  ) => {
+    const nextDraft = { ...draft, ...overrides };
+    const trimmedAudioUrl = (nextDraft.bgMusicCustomUrl || '').trim();
+    if (trimmedAudioUrl && !/^https:\/\/.+/i.test(trimmedAudioUrl)) {
+      onToast('কাস্টম ব্যাকগ্রাউন্ড মিউজিকের লিংক অবশ্যই https:// দিয়ে শুরু হতে হবে।', 'error');
+      return;
+    }
+    setDraft(nextDraft);
+    setSavingMusic(true);
+    try {
+      await saveAppSettings(
+        { ...nextDraft, bgMusicCustomUrl: trimmedAudioUrl },
+        adminUid,
+        adminEmail
+      );
+      onToast(
+        nextDraft.bgMusicEnabled
+          ? 'ব্যাকগ্রাউন্ড মিউজিক কাস্টমার ডিসপ্লেতে চালু করার নির্দেশ পাঠানো হয়েছে।'
+          : 'ব্যাকগ্রাউন্ড মিউজিক কাস্টমার ডিসপ্লেতে বন্ধ করা হয়েছে।'
+      );
+    } catch (err) {
+      onToast(getFriendlyBnError(err), 'error');
+    } finally {
+      setSavingMusic(false);
+    }
+  };
+
+  const handleSyncOfflineAudioPack = async () => {
+    setSyncingPack(true);
+    try {
+      const [musicRes, voiceRes] = await Promise.all([
+        cacheAllBgMusicTracks(),
+        syncCachedVoicePackFromServer(),
+      ]);
+      setMusicCachedCount(musicRes.cached);
+      setVoiceCachedCount(voiceRes.localCachedCount);
+      setPackStatus(voiceRes);
+
+      if (voiceRes.rateLimited) {
+        onToast(
+          `মিউজিক ${toBnDigits(musicRes.cached)}/${toBnDigits(musicRes.total)}টি ফোনে সেভ হয়েছে। তবে আজকের AI ভয়েসের ফ্রি লিমিট শেষ থাকায় নতুন স্টুডিও ভয়েস ক্লিপ এখন নামেনি।`,
+          'error'
+        );
+      } else if (voiceRes.newlyDownloaded > 0) {
+        onToast(
+          `মিউজিক ${toBnDigits(musicRes.cached)}/${toBnDigits(musicRes.total)}টি এবং নতুন ${toBnDigits(voiceRes.newlyDownloaded)}টি ভয়েস ক্লিপ ফোনে সেভ হয়েছে।`
+        );
+      } else {
+        onToast(
+          `মিউজিক ${toBnDigits(musicRes.cached)}/${toBnDigits(musicRes.total)}টি এবং ${toBnDigits(voiceRes.localCachedCount)}টি ভয়েস ক্লিপ এই ডিভাইসে প্রস্তুত আছে।`
+        );
+      }
+    } catch (err) {
+      onToast(getFriendlyBnError(err), 'error');
+    } finally {
+      setSyncingPack(false);
     }
   };
 
@@ -540,6 +618,77 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 onChange={(e) => setDraft({ ...draft, bgMusicCustomUrl: e.target.value })}
                 className="w-full h-10 px-3 rounded-xl border border-teal-200 bg-white text-xs font-mono"
               />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-teal-200/80">
+              <button
+                type="button"
+                disabled={savingMusic}
+                onClick={() => void handleApplyMusicLive({ bgMusicEnabled: !draft.bgMusicEnabled })}
+                className={`h-9 px-3.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition-colors ${
+                  draft.bgMusicEnabled
+                    ? 'bg-rose-600 hover:bg-rose-700 text-white'
+                    : 'bg-emerald-700 hover:bg-emerald-800 text-white'
+                }`}
+              >
+                <Music className="w-3.5 h-3.5" />
+                {savingMusic
+                  ? 'পাঠানো হচ্ছে...'
+                  : draft.bgMusicEnabled
+                  ? 'এখনই কাস্টমার ফোনে বন্ধ করুন'
+                  : 'এখনই কাস্টমার ফোনে চালু করুন'}
+              </button>
+              <button
+                type="button"
+                disabled={savingMusic}
+                onClick={() => void handleApplyMusicLive()}
+                className="h-9 px-3.5 rounded-xl bg-white hover:bg-teal-100 border border-teal-300 text-teal-950 text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
+              >
+                <Send className="w-3.5 h-3.5 text-teal-700" />
+                মিউজিক আপডেট পাঠান
+              </button>
+              <span className="text-[11px] text-teal-900/80">
+                নিচে স্ক্রল না করেই কাস্টমার ডিসপ্লেতে সাথে সাথে চালু/বন্ধ হবে।
+              </span>
+            </div>
+          </div>
+
+          {/* Offline Local Audio Pack (Music + Cached AI Voice Clips) */}
+          <div className="rounded-2xl border border-sky-200 bg-sky-50/50 p-4 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-sm font-bold text-sky-950">
+                <Download className="w-4 h-4 text-sky-700" />
+                <span>অফলাইন অডিও প্যাক (ফোনে সংরক্ষণ)</span>
+              </div>
+              <span className="text-xs font-bold text-sky-900 tabular-nums">
+                মিউজিক {toBnDigits(musicCachedCount)}/{toBnDigits(BG_MUSIC_TRACKS.length)} · ভয়েস {toBnDigits(voiceCachedCount)}
+              </span>
+            </div>
+            <p className="text-[11px] text-slate-600 leading-relaxed">
+              চারটি বিল্ট-ইন ফার্মেসি মিউজিক এবং সার্ভার থেকে প্রাপ্ত বাংলা ভয়েস ক্লিপ একবার ডাউনলোড করলে ফোনের লোকাল স্টোরেজে সংরক্ষিত থাকে—পরবর্তীতে ইন্টারনেট ছাড়াই সাথে সাথে বাজে।
+            </p>
+            {packStatus?.rateLimited && (
+              <p className="text-[11px] font-semibold text-amber-900 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 leading-relaxed">
+                আজকের Gemini AI ভয়েসের ফ্রি লিমিট (দিনে ১০টি) শেষ হয়ে গেছে
+                {packStatus.retryAfterSec > 0
+                  ? ` — আনুমানিক ${toBnDigits(Math.max(1, Math.ceil(packStatus.retryAfterSec / 60)))} মিনিট পর আবার চালু হবে।`
+                  : '।'}
+                {' '}স্টুডিও-মানের নারী/পুরুষ বাংলা ভয়েস নিরবচ্ছিন্নভাবে পেতে Settings → Secrets থেকে পেইড API কী যুক্ত করুন।
+              </p>
+            )}
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={syncingPack}
+                onClick={() => void handleSyncOfflineAudioPack()}
+                className="h-9 px-3.5 rounded-xl bg-sky-700 hover:bg-sky-800 text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
+              >
+                <Download className={`w-3.5 h-3.5 ${syncingPack ? 'animate-pulse' : ''}`} />
+                {syncingPack ? 'ডাউনলোড হচ্ছে...' : 'ফোনে অডিও প্যাক ডাউনলোড/আপডেট করুন'}
+              </button>
+              <span className="text-[11px] text-slate-600">
+                কাস্টমার ডিসপ্লে ওপেন হলেই এটি অটোমেটিক ফোনে সংরক্ষিত হয়।
+              </span>
             </div>
           </div>
 

@@ -10,6 +10,7 @@ import { BRAND_ASSETS, DEFAULT_APP_NAME, DEFAULT_BUSINESS_NAME } from '../lib/co
 import { CACHE_KEYS, readCache, writeCache } from '../lib/cache';
 import { setKioskModeLocked } from '../lib/kioskLock';
 import {
+  cacheAllBgMusicTracks,
   setBgMusicDucked,
   startBgMusic,
   stopBgMusic,
@@ -19,6 +20,7 @@ import {
   setVoiceActivityListener,
   speakBn,
   stopVoice,
+  syncCachedVoicePackFromServer,
   syncVoiceSettingsFromAdmin,
   useVoiceEnabled,
 } from '../lib/voiceGuide';
@@ -133,6 +135,15 @@ export const CustomerKioskApp: React.FC<CustomerKioskAppProps> = ({ onExitKiosk 
   // Persist device kiosk lock so reload/reopen stays inside Customer View until unlocked with password
   useEffect(() => {
     setKioskModeLocked(true);
+  }, []);
+
+  // Warm offline local audio cache (4 bundled music MP3s + any already-cached server AI voice clips)
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void cacheAllBgMusicTracks();
+      void syncCachedVoicePackFromServer();
+    }, 2000);
+    return () => window.clearTimeout(timer);
   }, []);
 
   const handleUnlockedExit = useCallback(async () => {

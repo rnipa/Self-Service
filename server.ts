@@ -150,6 +150,44 @@ async function createServer(): Promise<void> {
   const app = express();
   app.use(express.json({ limit: '64kb' }));
 
+  // Returns list of already-cached WAV clips on disk (keyed by gender + text) for zero-quota offline sync
+  app.get('/api/tts-pack', (_req, res) => {
+    const remainingMs = Math.max(0, rateLimitUntilMs - Date.now());
+    const hashes: string[] = [];
+    try {
+      if (fs.existsSync(TTS_CACHE_DIR)) {
+        for (const name of fs.readdirSync(TTS_CACHE_DIR)) {
+          if (/^[a-f0-9]{64}\.wav$/.test(name)) {
+            hashes.push(name.replace(/\.wav$/, ''));
+          }
+        }
+      }
+    } catch {
+      // Ignore read errors
+    }
+    res.json({
+      hashes,
+      rateLimited: remainingMs > 0,
+      retryAfterSec: Math.ceil(remainingMs / 1000),
+    });
+  });
+
+  app.get('/api/tts-cache/:hash.wav', (req, res) => {
+    const hash = req.params.hash;
+    if (!/^[a-f0-9]{64}$/.test(hash)) {
+      res.status(400).json({ error: 'Invalid cache hash.' });
+      return;
+    }
+    const filePath = path.join(TTS_CACHE_DIR, `${hash}.wav`);
+    if (!fs.existsSync(filePath)) {
+      res.status(404).json({ error: 'Cached audio not found.' });
+      return;
+    }
+    res.setHeader('Content-Type', 'audio/wav');
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    res.sendFile(filePath);
+  });
+
   app.post('/api/tts', async (req, res) => {
     try {
       const apiKey = process.env.GEMINI_API_KEY;

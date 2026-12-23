@@ -69,11 +69,25 @@ export default defineConfig(() => {
         },
         workbox: {
           maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,mp3,wav}'],
           globIgnores: ['**/aistudio/**', '404.html', 'src/assets/**'],
           navigateFallback: '/index.html',
           cleanupOutdatedCaches: true,
           runtimeCaching: [
+            {
+              urlPattern: /\/audio\/.*\.(?:mp3|wav)$/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'kiosk-audio-cache',
+                expiration: {
+                  maxEntries: 60,
+                  maxAgeSeconds: 60 * 60 * 24 * 365,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
             {
               urlPattern: /\/src\/assets\/images\/.*\.(?:jpg|jpeg|png|webp)$/i,
               handler: 'CacheFirst',

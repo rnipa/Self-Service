@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { VoiceGender } from './types';
+import { CORE_VOICE_PHRASES } from './voicePack';
 
 const VOICE_ENABLED_KEY = 'rubaiya_kiosk_voice_enabled';
 const VOICE_GENDER_KEY = 'rubaiya_kiosk_voice_gender';
@@ -19,8 +20,19 @@ let ttsCooldownUntilMs = 0;
 let nativeTtsFallbackTimer: number | null = null;
 let activeNativeUtteranceId = '';
 let voiceActivityListener: ((speaking: boolean) => void) | null = null;
+let cachedBrowserVoices: SpeechSynthesisVoice[] = [];
+let voicesListenerAttached = false;
 
 export type VoicePlaybackStatus = 'ok' | 'rate_limited' | 'fallback';
+
+export interface VoicePackSyncResult {
+  localCachedCount: number;
+  totalCorePhrases: number;
+  serverCachedCount: number;
+  newlyDownloaded: number;
+  rateLimited: boolean;
+  retryAfterSec: number;
+}
 
 interface RubaiyaNativeTtsInterface {
   isAvailable: () => boolean;
@@ -229,10 +241,40 @@ export function stopVoice(): void {
   notifyVoiceSpeaking(false);
 }
 
+function refreshBrowserVoices(): SpeechSynthesisVoice[] {
+  if (!canUseBrowserTts()) return [];
+  try {
+    const list = window.speechSynthesis.getVoices();
+    if (list && list.length > 0) {
+      cachedBrowserVoices = list;
+    }
+    if (!voicesListenerAttached && typeof window.speechSynthesis.addEventListener === 'function') {
+      voicesListenerAttached = true;
+      window.speechSynthesis.addEventListener('voiceschanged', () => {
+        try {
+          const updated = window.speechSynthesis.getVoices();
+          if (updated && updated.length > 0) {
+            cachedBrowserVoices = updated;
+          }
+        } catch {
+          // Ignore
+        }
+      });
+    }
+  } catch {
+    // Ignore
+  }
+  return cachedBrowserVoices;
+}
+
+if (typeof window !== 'undefined') {
+  refreshBrowserVoices();
+}
+
 function selectBrowserVoice(gender: VoiceGender): SpeechSynthesisVoice | null {
   if (!canUseBrowserTts()) return null;
   try {
-    const voices = window.speechSynthesis.getVoices();
+    const voices = refreshBrowserVoices();
     if (!voices || voices.length === 0) return null;
 
     const bnVoices = voices.filter(
@@ -243,14 +285,46 @@ function selectBrowserVoice(gender: VoiceGender): SpeechSynthesisVoice | null {
     );
     if (bnVoices.length === 0) return null;
 
-    const maleHints = ['male', 'man', 'bna', 'karim', 'rohim', 'tanmoy', 'bashkar', 'pradeep', 'bdb'];
-    const femaleHints = ['female', 'woman', 'nabanita', 'tanisha', 'priya', 'ananya', 'kalpana'];
+    const maleHints = [
+      'male',
+      'man',
+      'bna',
+      'bdb',
+      'bnc',
+      'karim',
+      'rohim',
+      'tanmoy',
+      'bashkar',
+      'pradeep',
+      'rahim',
+      'suman',
+      'bangla male',
+    ];
+    const femaleHints = [
+      'female',
+      'woman',
+      'ban',
+      'ahp',
+      'nabanita',
+      'tanisha',
+      'priya',
+      'ananya',
+      'kalpana',
+      'fiona',
+      'bangla female',
+    ];
     const targetHints = gender === 'MALE' ? maleHints : femaleHints;
 
-    const matched = bnVoices.find((v) =>
-      targetHints.some((h) => v.name.toLowerCase().includes(h))
-    );
+    const matched = bnVoices.find((v) => {
+      const n = v.name.toLowerCase();
+      return targetHints.some((h) => n.includes(h));
+    });
     if (matched) return matched;
+
+    // If two+ Bengali voices exist without gender keywords, pick distinct index (0 = female, 1 = male)
+    if (bnVoices.length >= 2) {
+      return gender === 'MALE' ? bnVoices[1] : bnVoices[0];
+    }
 
     const exactBd = bnVoices.find((v) => v.lang.toLowerCase() === 'bn-bd');
     return exactBd || bnVoices[0];
@@ -260,8 +334,8 @@ function selectBrowserVoice(gender: VoiceGender): SpeechSynthesisVoice | null {
 }
 
 /**
- * Improved non-choppy browser SpeechSynthesis fallback (used only when /api/tts is unavailable/offline).
- * Splits text by natural sentence breaks and adds a brief post-cancel delay to prevent Android syllable clipping.
+ * Improved non-choppy browser SpeechSynthesis fallback (used only when AI WAV cache / server TTS is unavailable).
+ * Splits text by natural sentence breaks and adds a brief post-cancel delay to prevent syllable clipping.
  */
 function speakBrowserFallback(text: string, gender: VoiceGender, playbackId: number): void {
   if (!canUseBrowserTts()) {
@@ -295,18 +369,18 @@ function speakBrowserFallback(text: string, gender: VoiceGender, playbackId: num
       } else {
         utterance.lang = 'bn-BD';
       }
-      // Subtle clarity & gender distinction if only a single OS voice is installed
-      utterance.rate = 0.89;
-      utterance.pitch = gender === 'MALE' ? 0.86 : 1.04;
+      // Clear, distinct Male vs Female timbre even when the OS provides only one Bengali voice
+      utterance.rate = gender === 'MALE' ? 0.88 : 0.91;
+      utterance.pitch = gender === 'MALE' ? 0.78 : 1.09;
       utterance.volume = 1.0;
 
       utterance.onend = () => {
         if (playbackId !== activePlaybackId) return;
-        fallbackTimer = window.setTimeout(() => speakNext(idx + 1), 160);
+        fallbackTimer = window.setTimeout(() => speakNext(idx + 1), 150);
       };
       utterance.onerror = () => {
         if (playbackId !== activePlaybackId) return;
-        fallbackTimer = window.setTimeout(() => speakNext(idx + 1), 120);
+        fallbackTimer = window.setTimeout(() => speakNext(idx + 1), 110);
       };
 
       window.speechSynthesis.speak(utterance);
@@ -320,7 +394,7 @@ function speakBrowserFallback(text: string, gender: VoiceGender, playbackId: num
   } catch {
     // Ignore
   }
-  // Brief pause after cancel prevents Android WebView from clipping the first word
+  // Brief pause after cancel prevents WebView/Chrome from clipping the first word
   fallbackTimer = window.setTimeout(() => speakNext(0), 120);
 }
 
@@ -349,14 +423,14 @@ function speakViaNativeAndroidTts(text: string, gender: VoiceGender, playbackId:
     }
   };
 
-  const rate = 0.9;
-  const pitch = gender === 'MALE' ? 0.88 : 1.03;
+  // Distinct calm Male/Female pitch & comfortable Bengali pace
+  const rate = gender === 'MALE' ? 0.88 : 0.91;
+  const pitch = gender === 'MALE' ? 0.78 : 1.09;
 
   try {
     const ok = nativeTts.speak(text, gender, rate, pitch, uttId);
     if (ok) {
       notifyVoiceSpeaking(true);
-      // Safety timer in case Android TTS engine skips callback
       const estMs = Math.min(20000, Math.max(3500, text.length * 130));
       nativeTtsFallbackTimer = window.setTimeout(() => {
         if (activeNativeUtteranceId === uttId) {
@@ -561,6 +635,103 @@ export async function previewVoice(gender: VoiceGender): Promise<VoicePlaybackSt
       ? 'রুবাইয়া ফার্মেসিতে আপনাকে স্বাগতম। আপনার লেনদেনটি সফলভাবে সম্পন্ন হয়েছে। ধন্যবাদ।'
       : 'রুবাইয়া ফার্মেসিতে আপনাকে স্বাগতম। প্রয়োজনীয় সেবাটি নির্বাচন করুন এবং নিরাপদে লেনদেন সম্পন্ন করুন।';
   return speakBnInternal(sample, { force: true, gender });
+}
+
+async function sha256Hex(input: string): Promise<string | null> {
+  if (typeof crypto === 'undefined' || !crypto.subtle) return null;
+  try {
+    const data = new TextEncoder().encode(input);
+    const digest = await crypto.subtle.digest('SHA-256', data);
+    return Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Counts how many studio AI WAV voice clips are already stored locally in this device's CacheStorage.
+ */
+export async function getLocalVoiceCacheCount(): Promise<number> {
+  if (typeof window === 'undefined' || !('caches' in window)) return 0;
+  try {
+    const cache = await caches.open(TTS_CACHE_NAME);
+    const keys = await cache.keys();
+    return keys.length;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * Downloads already-cached studio WAV voice clips from server `/api/tts-pack` into local device
+ * CacheStorage once — zero Gemini API quota used and instant 0ms offline playback thereafter!
+ */
+export async function syncCachedVoicePackFromServer(): Promise<VoicePackSyncResult> {
+  const totalCorePhrases = CORE_VOICE_PHRASES.length;
+  const fallbackResult: VoicePackSyncResult = {
+    localCachedCount: await getLocalVoiceCacheCount(),
+    totalCorePhrases,
+    serverCachedCount: 0,
+    newlyDownloaded: 0,
+    rateLimited: getTtsCooldownUntilMs() > Date.now(),
+    retryAfterSec: Math.max(0, Math.ceil((getTtsCooldownUntilMs() - Date.now()) / 1000)),
+  };
+
+  if (typeof window === 'undefined' || getNativeAndroidTts() || !('caches' in window)) {
+    return fallbackResult;
+  }
+
+  try {
+    const res = await fetch('/api/tts-pack');
+    if (!res.ok) return fallbackResult;
+    const data = (await res.json()) as {
+      hashes?: string[];
+      rateLimited?: boolean;
+      retryAfterSec?: number;
+    };
+    const serverHashes = new Set(Array.isArray(data.hashes) ? data.hashes : []);
+    const rateLimited = Boolean(data.rateLimited);
+    const retryAfterSec = typeof data.retryAfterSec === 'number' ? data.retryAfterSec : 0;
+
+    let newlyDownloaded = 0;
+    const genders: VoiceGender[] = ['FEMALE', 'MALE'];
+    if (serverHashes.size > 0) {
+      for (const gender of genders) {
+        for (const phrase of CORE_VOICE_PHRASES) {
+          const existing = await readCachedWav(gender, phrase);
+          if (existing) continue;
+          const hash = await sha256Hex(`${gender}:${phrase}`);
+          if (!hash || !serverHashes.has(hash)) continue;
+          try {
+            const wavRes = await fetch(`/api/tts-cache/${hash}.wav`);
+            const ctype = (wavRes.headers.get('content-type') || '').toLowerCase();
+            if (wavRes.ok && ctype.includes('audio')) {
+              const blob = await wavRes.blob();
+              if (blob.size > 44) {
+                await writeCachedWav(gender, phrase, blob);
+                newlyDownloaded += 1;
+              }
+            }
+          } catch {
+            // Skip single clip error
+          }
+        }
+      }
+    }
+
+    return {
+      localCachedCount: await getLocalVoiceCacheCount(),
+      totalCorePhrases,
+      serverCachedCount: serverHashes.size,
+      newlyDownloaded,
+      rateLimited,
+      retryAfterSec,
+    };
+  } catch {
+    return fallbackResult;
+  }
 }
 
 /**

@@ -86,6 +86,7 @@ jobs:
         run: |
           test -f dist/index.html
           ls -la dist
+          ls -lh dist/audio/music/*.mp3
 
       - name: Install Capacitor 7 + Native Google Sign-In & Notifications
         run: |
@@ -322,25 +323,25 @@ jobs:
                   }
               }
 
-              private void selectBestBengaliVoice(String gender) {
+              private synchronized void selectBestBengaliVoice(String gender) {
                   if (nativeTts == null) return;
                   try {
                       Set<Voice> voices = nativeTts.getVoices();
                       if (voices == null || voices.isEmpty()) return;
                       boolean wantMale = "MALE".equalsIgnoreCase(gender);
-                      String[] maleHints = new String[]{"bna", "bdb", "male", "man", "pradeep", "bashkar", "karim", "rohim", "tanmoy"};
-                      String[] femaleHints = new String[]{"female", "woman", "nabanita", "tanisha", "priya", "ananya", "kalpana"};
+                      String[] maleHints = new String[]{"bna", "bdb", "bnc", "male", "man", "pradeep", "bashkar", "karim", "rohim", "tanmoy"};
+                      String[] femaleHints = new String[]{"ban", "ahp", "female", "woman", "nabanita", "tanisha", "priya", "ananya", "kalpana"};
                       String[] hints = wantMale ? maleHints : femaleHints;
 
+                      java.util.List<Voice> bnList = new java.util.ArrayList<>();
                       Voice bestMatched = null;
                       Voice firstBnBd = null;
-                      Voice firstBn = null;
                       for (Voice v : voices) {
                           Locale loc = v.getLocale();
                           if (loc == null) continue;
                           String lang = loc.getLanguage() != null ? loc.getLanguage().toLowerCase(Locale.ROOT) : "";
                           if (!"bn".equals(lang)) continue;
-                          if (firstBn == null) firstBn = v;
+                          bnList.add(v);
                           String country = loc.getCountry() != null ? loc.getCountry().toUpperCase(Locale.ROOT) : "";
                           if ("BD".equals(country) && firstBnBd == null) firstBnBd = v;
                           String name = v.getName() != null ? v.getName().toLowerCase(Locale.ROOT) : "";
@@ -352,7 +353,13 @@ jobs:
                           }
                           if (bestMatched != null) break;
                       }
-                      Voice target = bestMatched != null ? bestMatched : (firstBnBd != null ? firstBnBd : firstBn);
+                      Voice target = bestMatched;
+                      if (target == null && bnList.size() >= 2) {
+                          target = wantMale ? bnList.get(1) : bnList.get(0);
+                      }
+                      if (target == null) {
+                          target = firstBnBd != null ? firstBnBd : (bnList.isEmpty() ? null : bnList.get(0));
+                      }
                       if (target != null) {
                           nativeTts.setVoice(target);
                       }
@@ -361,7 +368,7 @@ jobs:
                   }
               }
 
-              private boolean speakInternal(String text, String gender, float rate, float pitch, String utteranceId) {
+              private synchronized boolean speakInternal(String text, String gender, float rate, float pitch, String utteranceId) {
                   if (nativeTts == null || text == null || text.trim().isEmpty()) return false;
                   if (!ttsReady) {
                       pendingText = text;
